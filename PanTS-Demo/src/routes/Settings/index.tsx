@@ -201,16 +201,21 @@ const SettingsPage: React.FC = () => {
 								viewTransition={supportsViewTransitions}
 								end={s.end}
 								className={({ isActive }) =>
-									`set-nav-item${isActive ? " set-nav-item--on" : ""}`
+									`set-nav-item${isActive ? " set-nav-item--on" : ""}${supportsViewTransitions ? " set-nav-item--native" : ""}`
 								}
 							>
-								<s.icon size={17} stroke={1.7} aria-hidden="true" />
-								{s.label}
+								{({ isActive }) => (
+									<>
+										{supportsViewTransitions && isActive && <span className="set-nav-highlight" aria-hidden="true" />}
+										<s.icon size={17} stroke={1.7} aria-hidden="true" />
+										<span className="set-nav-label">{s.label}</span>
+									</>
+								)}
 							</NavLink>
 						))}
 					</nav>
 
-					<section className="set-panel">
+					<section className={`set-panel${supportsViewTransitions ? " set-panel--native" : ""}`}>
 						{/* Both stay mounted (empty, with no box, until needed) so
 						    screen readers announce a notice or an error when it lands. */}
 						<div className="set-banners">
