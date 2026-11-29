@@ -647,6 +647,28 @@
 .set-section-loading { display:flex; align-items:center; justify-content:center; min-height:240px; }
 .set-section-loading__spinner { width:24px; height:24px; border-radius:50%; border:2px solid rgba(15,23,42,.12); border-top-color:#002d72; }
 
+/* Crossfade only the section. The sidebar and page heading stay steady. */
+.set-section-view--native { view-transition-name:settings-section; }
+html:has(.set-wrapper)::view-transition-old(root),
+html:has(.set-wrapper)::view-transition-new(root) { animation:none; }
+::view-transition-group(settings-section) { animation-duration:260ms; }
+::view-transition-old(settings-section) { animation:140ms ease-in both set-section-exit; }
+::view-transition-new(settings-section) { animation:260ms cubic-bezier(.22,1,.36,1) both set-section-enter; }
+@keyframes set-section-exit {
+  to { opacity:0; transform:translateY(-6px); }
+}
+.set-section-view:not(.set-section-view--native) { animation:set-section-enter 260ms cubic-bezier(.22,1,.36,1) both; }
+@keyframes set-section-enter {
+  from { opacity:0; transform:translateY(8px); }
+  to { opacity:1; transform:translateY(0); }
+}
+@media(prefers-reduced-motion:reduce) {
+  .set-section-view,
+  ::view-transition-group(settings-section),
+  ::view-transition-old(settings-section),
+  ::view-transition-new(settings-section) { animation:none!important; }
+}
+
 /* Plan buttons are aria-disabled (so they keep keyboard focus) and look and
    hover exactly as the disabled ones did. */
 .set-plan-cta[aria-disabled="true"] { opacity:.6; cursor:not-allowed; }

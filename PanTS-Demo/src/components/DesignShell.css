@@ -28,6 +28,7 @@
 .design-sidebar-account { margin-top:auto; padding-top:12px; border-top:1px solid var(--design-line); }
 .design-main-column { flex:1; min-width:0; min-height:0; display:flex; flex-direction:column; }
 .design-content { flex:1; min-width:0; min-height:0; overflow:auto; overscroll-behavior:contain; outline:none; }
+.design-content.is-settings { scrollbar-gutter:stable; }
 .design-shell.is-workspace .design-content { overflow:hidden; }
 .design-footer { flex:none; padding:12px 28px; }
 .design-footer footer { position:static; min-height:0; padding:0; margin:0; border:0; background:transparent; justify-content:space-between; align-items:center; gap:8px 24px; flex-wrap:nowrap; text-align:left; font-size:12px; color:#5a6175; }

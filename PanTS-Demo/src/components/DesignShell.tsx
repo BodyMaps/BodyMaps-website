@@ -12,6 +12,7 @@ import { groupUploads, isGroupInFlight, loadRecentUploads, markRecentUploadViewe
 import "./DesignShell.css";
 
 const COLLAPSED_KEY = "bodymaps.sidebar.collapsed";
+const isAccountRoute = (path: string) => path === "/account" || path.startsWith("/account/");
 
 export default function DesignShell() {
   const { isAuthenticated, user } = useAuth();
@@ -31,6 +32,7 @@ export default function DesignShell() {
   const content = useRef<HTMLElement>(null);
   const mobileButton = useRef<HTMLButtonElement>(null);
   const previousPath = useRef(location.pathname);
+  const lastAnimatedPath = useRef(location.pathname);
   const isWorkspace = location.pathname === "/" || location.pathname === "/upload";
   const navIndex = location.pathname === "/assignments" ? 4 : location.pathname === "/team" ? 3 : location.pathname === "/statistics" ? 2 : location.pathname === "/dashboard" ? 1 : isWorkspace ? 0 : -1;
 
@@ -44,6 +46,11 @@ export default function DesignShell() {
   }, [isWorkspace, location, navigate]);
 
   useEffect(() => {
+    const from = lastAnimatedPath.current;
+    lastAnimatedPath.current = location.pathname;
+    // The settings shell has its own section transition. Reanimating and
+    // resetting the entire workspace here makes each tab change jump.
+    if (isAccountRoute(from) && isAccountRoute(location.pathname)) return;
     const element = content.current;
     if (!element) return;
     element.scrollTop = 0;
@@ -157,7 +164,7 @@ export default function DesignShell() {
         <div className="design-sidebar-account" data-tour="settings"><AuthButton variant="sidebar" collapsed={collapsed && !mobileOpen} onWalkthrough={replayWalkthrough} /></div>
       </aside>
       <div className="design-main-column">
-        <main ref={content} id="workspace-content" className="design-content" tabIndex={-1}><Outlet /></main>
+        <main ref={content} id="workspace-content" className={`design-content${isAccountRoute(location.pathname) ? " is-settings" : ""}`} tabIndex={-1}><Outlet /></main>
         <div className="design-footer"><SiteFooter /></div>
       </div>
     </div>
