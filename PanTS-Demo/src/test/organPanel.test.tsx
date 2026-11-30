@@ -40,6 +40,7 @@ describe("Organs panel", () => {
 		vi.mocked(track).mockClear();
 		render(<StrictMode><Panel /></StrictMode>);
 		fireEvent.click(screen.getByRole("button", { name: "Digestive System" }));
+		fireEvent.click(screen.getByRole("button", { name: "Liver organs" }));
 		vi.mocked(track).mockClear();
 
 		fireEvent.click(screen.getByRole("checkbox", { name: "liver" }));
@@ -167,4 +168,44 @@ describe("groupCheckState / systemOrganSlots", () => {
 		state[slotOf("bladder")] = true;
 		expect(groupCheckState(slots, state)).toBe(true);
 	});
+
+	it("lists the Digestive System in anatomical order, with the liver lesion under the liver", () => {
+		const top = OrganSystems["Digestive System"].map((e) => (typeof e === "string" ? e : Object.keys(e)[0]));
+		expect(top).toEqual([
+			"stomach", "duodenum", "intestine", "Colon",
+			"Liver", "gall_bladder", "common_bile_duct", "cbd_stent",
+			"Pancreas",
+		]);
+		const liver = OrganSystems["Digestive System"].find((e) => typeof e !== "string" && "Liver" in e);
+		expect(liver).toEqual({ Liver: ["liver", "liver_lesion"] });
+	});
+
+	it("gives every row the same shape, so siblings line up and every tick box is in the last column", () => {
+		render(<Panel initial />);
+		fireEvent.click(screen.getByRole("button", { name: "Digestive System" }));
+		fireEvent.click(screen.getByRole("button", { name: "Pancreas organs" }));
+		const list = document.getElementById("organ-group-digestive-system")!;
+		const rows = [...list.querySelectorAll<HTMLElement>(":scope > .vp-organs__row, :scope > div > .vp-organs__row")];
+		// duodenum (a single organ) and Pancreas (a group) are siblings: same parent list, same row shape.
+		const duodenum = screen.getByRole("checkbox", { name: "duodenum" }).closest(".vp-organs__row")!;
+		const pancreas = screen.getByRole("checkbox", { name: "Pancreas" }).closest(".vp-organs__row")!;
+		expect(rows).toContain(duodenum);
+		expect(rows).toContain(pancreas);
+		for (const row of [duodenum, pancreas]) {
+			expect(row.firstElementChild?.matches(".vp-organs__slot, button[aria-expanded]")).toBe(true);
+			expect(row.lastElementChild).toHaveClass("vp-checkbox");
+		}
+		// A single organ's box mirrors its chip, toggles it, and is not announced a second time.
+		const box = duodenum.lastElementChild as HTMLElement;
+		expect(box).toHaveAttribute("aria-hidden", "true");
+		expect(box).toHaveClass("vp-checkbox--on");
+		fireEvent.click(box);
+		expect(screen.getByRole("checkbox", { name: "duodenum" })).toHaveAttribute("aria-checked", "false");
+		expect(box).not.toHaveClass("vp-checkbox--on");
+		// The pancreas parts are one step in, inside the group's own list.
+		const parts = document.getElementById("organ-group-pancreas")!;
+		expect(parts).toHaveClass("vp-organs__children");
+		expect(within(parts).getByRole("checkbox", { name: "pancreas head" })).toBeInTheDocument();
+	});
 });
+
