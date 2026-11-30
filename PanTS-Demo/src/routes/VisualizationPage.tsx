@@ -49,6 +49,7 @@ import MessagePage from "../components/MessagePage";
 import { SegmentationMeshViewer } from "../components/viewer/MeshViewer";
 import { probeSessionVolume } from '../helpers/viewer/sessionProbe';
 import { captureMeshCanvas } from "../helpers/viewer/meshCapture";
+import { wholeOrganDisplay, withWholeOrganColors } from "../helpers/viewer/wholeOrganDisplay";
 import OrganCheckbox from "../components/OrganCheckbox";
 import PercentileBar from "../components/PercentileBar";
 import SessionHUD from "../components/ReadingSession/SessionHUD";
@@ -961,6 +962,9 @@ function VisualizationPage({ liveRoom, soloChallenge, quizPractice }: Visualizat
 	const [labelColorMap, setLabelColorMap] = useState<{ [key: number]: Color }>(
 		segmentation_category_colors
 	);
+	// The 3D pane draws a whole organ (the pancreas) as its parts in the whole organ's colour, as the 2D overlay does.
+	const meshDisplay = useMemo(() => wholeOrganDisplay(meshCheckState), [meshCheckState]);
+	const meshColorMap = useMemo(() => withWholeOrganColors(labelColorMap, meshDisplay.borrowed), [labelColorMap, meshDisplay]);
 	const [zoomLevel, setZoomLevel] = useState(1);
 	const [crosshairToolActive, setCrosshairToolActive] = useState(true);
 	// OHIF-style reference lines: unlike the crosshair's own intersection lines (which only
@@ -5491,7 +5495,7 @@ const aiAvailableOrgans = useMemo(() => {
 									<span>(switch to Volume rendering above)</span>
 								</div>
 											) : (
-								<SegmentationMeshViewer caseId={caseId} isSession={!!sessionId && !pantsCase} crosshairMm={crosshairMm} checkState={meshCheckState} loading={loading} opacity={opacityValue} customOrgans={customOrgans} editedOrgans={editedCatalogOrgans} maskRevisions={maskRevisions} labelColorMap={labelColorMap} onSwitchToVolume={() => setThreeDMode("volume")} />
+								<SegmentationMeshViewer caseId={caseId} isSession={!!sessionId && !pantsCase} crosshairMm={crosshairMm} checkState={meshDisplay.visible} loading={loading} opacity={opacityValue} customOrgans={customOrgans} editedOrgans={editedCatalogOrgans} maskRevisions={maskRevisions} labelColorMap={meshColorMap} onSwitchToVolume={() => setThreeDMode("volume")} />
 							)}
 						</div>
 						{!loading && (
