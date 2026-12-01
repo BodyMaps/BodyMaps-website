@@ -57,10 +57,26 @@ const SettingsPage: React.FC = () => {
 	}, []);
 	const { isAuthenticated, loading, promptAuth, user } = useAuth();
 	const roles = user?.roles ?? [];
+	const isAdmin = roles.includes("admin");
+	const supportsViewTransitions = typeof document !== "undefined"
+		&& typeof document.startViewTransition === "function";
 	const sections = [
 		...SECTIONS,
-		...(roles.includes("admin") ? ADMIN_SECTIONS : []),
+		...(isAdmin ? ADMIN_SECTIONS : []),
 	];
+
+	// Have the available section chunks ready before the first switch, so Suspense
+	// does not briefly replace the panel with a loading spinner.
+	useEffect(() => {
+		void Promise.allSettled([
+			import("./ProfileSettings"), import("./PlanSettings"),
+			import("./HistorySettings"), import("./PrivacySettings"),
+			...(isAdmin ? [
+				import("./AnalyticsSettings"), import("./PeopleSettings"),
+				import("./ProjectsSettings"), import("./DiagnosticsSettings"),
+			] : []),
+		]);
+	}, [isAdmin]);
 
 	const [busy, setBusy] = useState(false);
 	const [notice, setNotice] = useState("");
@@ -182,18 +198,24 @@ const SettingsPage: React.FC = () => {
 							<NavLink
 								key={s.to}
 								to={s.to}
+								viewTransition={supportsViewTransitions}
 								end={s.end}
 								className={({ isActive }) =>
-									`set-nav-item${isActive ? " set-nav-item--on" : ""}`
+									`set-nav-item${isActive ? " set-nav-item--on" : ""}${supportsViewTransitions ? " set-nav-item--native" : ""}`
 								}
 							>
-								<s.icon size={17} stroke={1.7} aria-hidden="true" />
-								{s.label}
+								{({ isActive }) => (
+									<>
+										{supportsViewTransitions && isActive && <span className="set-nav-highlight" aria-hidden="true" />}
+										<s.icon size={17} stroke={1.7} aria-hidden="true" />
+										<span className="set-nav-label">{s.label}</span>
+									</>
+								)}
 							</NavLink>
 						))}
 					</nav>
 
-					<section className="set-panel">
+					<section className={`set-panel${supportsViewTransitions ? " set-panel--native" : ""}`}>
 						{/* Both stay mounted (empty, with no box, until needed) so
 						    screen readers announce a notice or an error when it lands. */}
 						<div className="set-banners">
@@ -213,7 +235,7 @@ const SettingsPage: React.FC = () => {
 									</div>
 								}
 							>
-								<Outlet />
+								<div key={pathname} className={`set-section-view${supportsViewTransitions ? " set-section-view--native" : ""}`}><Outlet /></div>
 							</Suspense>
 						</SettingsContext.Provider>
 					</section>

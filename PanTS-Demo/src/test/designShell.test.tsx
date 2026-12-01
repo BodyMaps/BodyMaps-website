@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState, type ReactElement } from "react";
-import { MemoryRouter, Outlet, Route, Routes, useLocation } from "react-router-dom";
+import { Link, MemoryRouter, Outlet, Route, Routes, useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import DesignShell from "../components/DesignShell";
 import { recentUploadsStorageKey, setRecentUploadsAccount } from "../helpers/recentUploads";
@@ -22,6 +22,22 @@ const mount = (path = "/dashboard", element: ReactElement = <Location />) => ren
 beforeEach(() => { localStorage.clear(); setRecentUploadsAccount("u1"); auth.isAuthenticated = true; });
 
 describe("workspace sidebar", () => {
+    it("keeps settings scroll position and skips the workspace animation between sections", async () => {
+        const user = userEvent.setup();
+        mount("/account", <><Link to="/account/plan">Plan section</Link><Location /></>);
+        const content = document.querySelector<HTMLElement>(".design-content")!;
+        const animate = vi.fn().mockReturnValue({ cancel: vi.fn() });
+        content.animate = animate;
+        content.scrollTop = 175;
+
+        await user.click(screen.getByRole("link", { name: "Plan section" }));
+
+        expect(screen.getByLabelText("Current route")).toHaveTextContent("/account/plan");
+        expect(content.scrollTop).toBe(175);
+        expect(animate).not.toHaveBeenCalled();
+        expect(content).toHaveClass("is-settings");
+    });
+
     it("carries an explicit replay from a protected account shell into a separate workspace shell once", async () => {
         const user = userEvent.setup();
         localStorage.setItem("bodymaps.workspace-tour.v6", "true");

@@ -43,6 +43,7 @@
 	display: flex;
 	align-items: center;
 	gap: 10px;
+	position: relative;
 	padding: 9px 12px;
 	border-radius: 8px;
 	font-size: 14px;
@@ -54,6 +55,17 @@
 	flex-shrink: 0;
 	opacity: 0.75;
 }
+.set-nav-item > svg,
+.set-nav-label { position:relative; z-index:1; }
+.set-nav-highlight {
+	position:absolute;
+	inset:0;
+	border-radius:inherit;
+	background:rgba(0,45,114,.07);
+	pointer-events:none;
+	view-transition-name:settings-nav-highlight;
+}
+.set-nav-item--native.set-nav-item--on { background:transparent; }
 .set-nav-item--on svg {
 	opacity: 1;
 }
@@ -646,6 +658,44 @@
 /* A section chunk loading inside the panel (see the Suspense around the Outlet). */
 .set-section-loading { display:flex; align-items:center; justify-content:center; min-height:240px; }
 .set-section-loading__spinner { width:24px; height:24px; border-radius:50%; border:2px solid rgba(15,23,42,.12); border-top-color:#002d72; }
+
+/* Let the selection glide and the card resize while its contents crossfade. */
+.set-panel--native { view-transition-name:settings-panel; }
+.set-section-view--native { view-transition-name:settings-section; }
+html:has(.set-wrapper)::view-transition-old(root),
+html:has(.set-wrapper)::view-transition-new(root) { animation:none; }
+::view-transition-group(settings-nav-highlight),
+::view-transition-group(settings-panel),
+::view-transition-group(settings-section) {
+  animation-duration:420ms;
+  animation-timing-function:cubic-bezier(.22,1,.36,1);
+}
+::view-transition-old(settings-nav-highlight),
+::view-transition-new(settings-nav-highlight),
+::view-transition-old(settings-panel),
+::view-transition-new(settings-panel) { animation:none; }
+::view-transition-old(settings-section) { animation:280ms cubic-bezier(.4,0,1,1) both set-section-exit; }
+::view-transition-new(settings-section) { animation:420ms cubic-bezier(.16,1,.3,1) both set-section-enter; }
+@keyframes set-section-exit {
+  to { opacity:0; transform:translateY(-4px); }
+}
+.set-section-view:not(.set-section-view--native) { animation:set-section-enter 380ms cubic-bezier(.16,1,.3,1) both; }
+@keyframes set-section-enter {
+  from { opacity:0; transform:translateY(6px); }
+  to { opacity:1; transform:translateY(0); }
+}
+@media(prefers-reduced-motion:reduce) {
+  .set-section-view,
+  ::view-transition-group(settings-nav-highlight),
+  ::view-transition-old(settings-nav-highlight),
+  ::view-transition-new(settings-nav-highlight),
+  ::view-transition-group(settings-panel),
+  ::view-transition-old(settings-panel),
+  ::view-transition-new(settings-panel),
+  ::view-transition-group(settings-section),
+  ::view-transition-old(settings-section),
+  ::view-transition-new(settings-section) { animation:none!important; }
+}
 
 /* Plan buttons are aria-disabled (so they keep keyboard focus) and look and
    hover exactly as the disabled ones did. */
