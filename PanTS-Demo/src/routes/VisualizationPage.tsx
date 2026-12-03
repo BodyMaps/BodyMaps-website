@@ -223,6 +223,7 @@ import AssignmentBar from "../components/viewer/AssignmentBar";
 import EditLockBanner from "../components/viewer/EditLockBanner";
 import { useEditLock } from "../helpers/editLock";
 import { isAbdomenAtlasCaseId, isServerOnlyCaseId } from "../helpers/caseIds";
+import { partsLayerUrl } from "../helpers/viewer/partsLayer";
 import { filenameToName } from "../helpers/utils.name";
 import { decodeViewerState, encodeViewerState, VIEWER_STATE_PARAMS } from "../helpers/viewerShareState";
 import { LiveRoomDock, LiveRoomHeader } from "../liveRooms/LiveRoomChrome";
@@ -3199,7 +3200,17 @@ function VisualizationPage({ liveRoom, soloChallenge, quizPractice }: Visualizat
 								ctUrl,
 								segUrl ?? undefined,
 								setLoading,
-								{ resourceKey: ctUrl, signal: controller.signal, customLabels: savedStructures, detectModality: isUserScan }
+								{
+									resourceKey: ctUrl,
+									signal: controller.signal,
+									customLabels: savedStructures,
+									detectModality: isUserScan,
+									// AbdomenAtlas keeps its liver segments and hepatic vessels in a second map, laid over the
+									// dataset mask in 2D. Only for the dataset mask itself, never a live room or quiz mask.
+									partsSegUrl: isAtlasCase && pantsCase && segUrl?.startsWith(`${API_BASE}/api/get-segmentations/`)
+										? partsLayerUrl(API_BASE, pantsCase)
+										: undefined,
+								}
 							),
 							controller.signal,
 							(result) => result.dispose()

@@ -1785,6 +1785,28 @@ async def get_segmentations(combined_labels_id):
         return jsonify({"error": "Segmentation delivery failed"}), 500
 
 
+@api_blueprint.route('/get-parts-segmentations/<case_id>.nii.gz', methods=['GET'])
+def get_parts_segmentations(case_id):
+    """The liver segments and hepatic vessels of an AbdomenAtlas case, for the viewer's 2D views.
+
+    They live in a second label map (``parts_labels.nii.gz``) because, in the main one, they would erase the liver. The
+    viewer lays this map over the main mask as a view-only layer. Every other case, or one whose map is not built, gets
+    the same graceful "no masks" answer as get-segmentations, so the viewer simply skips the layer.
+    """
+    if not _is_safe_id(case_id):
+        return jsonify({"error": "Invalid id"}), 400
+    if get_dataset_from_case_id(secure_filename(case_id)) != "AbdomenAtlas":
+        return jsonify({"masks_available": False}), 200
+    try:
+        folder = get_abdomenatlas_id(secure_filename(str(case_id)))
+    except ValueError:
+        return jsonify({"error": "Invalid id"}), 400
+    parts = at_catalog.resolve_parts_path(folder, Constants.ABDOMENATLAS_OVERLAY_PATH)
+    if not parts:
+        return jsonify({"masks_available": False}), 200
+    return _serve_dataset_volume(parts)
+
+
 @api_blueprint.route('/download/<id>', methods=['GET'])
 @requires_dataset_mount
 @require_auth

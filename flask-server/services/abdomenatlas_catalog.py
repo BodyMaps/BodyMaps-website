@@ -205,6 +205,18 @@ def resolve_mask_path(folder: str, overlay: Optional[str]) -> Optional[str]:
     return path if os.path.isfile(path) else None
 
 
+def resolve_parts_path(folder: str, overlay: Optional[str]) -> Optional[str]:
+    """The second label map of one case (liver segments 1-8 and hepatic vessels, in viewer ids), or None when it is not built.
+
+    Built next to the viewer mask by scripts/build_abdomenatlas_masks.py, on the same voxel grid. The viewer draws it as a
+    separate, view-only layer over the main mask, so the segments can show in 2D without erasing the liver.
+    """
+    if not overlay:
+        return None
+    path = os.path.join(overlay, "mask_only", folder, PARTS_FILENAME)
+    return path if os.path.isfile(path) else None
+
+
 def is_under(path: Optional[str], base: Optional[str]) -> bool:
     """True when ``path`` is inside directory ``base`` (symlinks resolved; False if either is unset)."""
     return cv_catalog.is_under(path, base)

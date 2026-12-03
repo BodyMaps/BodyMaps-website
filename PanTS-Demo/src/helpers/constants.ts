@@ -316,7 +316,7 @@ export const OrganSystems: OrganSystemsType = {
 
 // The organ groups of an AbdomenAtlas case: the PanTS groups plus the structures only it has, in the same anatomical order. The
 // Liver group adds its hepatic vessels and its eight segments, the way the pancreas is one with its parts; the segments
-// and vessels are 3D meshes only, the liver stays whole in the 2D overlay.
+// and vessels are a second, view-only 2D layer (helpers/viewer/partsLayer.ts), so the liver stays whole in the main one.
 export const AtlasOrganSystems: OrganSystemsType = {
 	...OrganSystems,
 	"Vascular System": [
