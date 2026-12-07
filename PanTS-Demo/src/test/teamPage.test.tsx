@@ -5,7 +5,7 @@ import { AuthProvider } from "../contexts/authContext";
 import TeamPage from "../routes/TeamPage";
 
 describe("team page", () => {
-  it("links the four supplied profiles and leaves the other cards unlinked", () => {
+  it("links the five supplied profiles and leaves the other cards unlinked", () => {
     render(
       <AuthProvider>
         <MemoryRouter>
@@ -27,7 +27,9 @@ describe("team page", () => {
     expect(poon).toHaveAttribute("href", "https://www.linkedin.com/in/alexander-poon-88640b281/");
     expect(poon).toHaveAttribute("target", "_blank");
     expect(poon).toHaveAttribute("rel", "noopener noreferrer");
-    expect(screen.getAllByRole("link", { name: /on LinkedIn$/ })).toHaveLength(4);
+    const yeh = screen.getByRole("link", { name: "Hsiang-Chen Yeh on LinkedIn" });
+    expect(yeh).toHaveAttribute("href", "https://www.linkedin.com/in/hsiang-chen-yeh-760bb02ba/");
+    expect(screen.getAllByRole("link", { name: /on LinkedIn$/ })).toHaveLength(5);
     expect(screen.getByText("Alan L. Yuille, PhD")).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /Yuille/ })).not.toBeInTheDocument();
   });
@@ -54,6 +56,7 @@ describe("team page", () => {
       "Alexander Poon",
       "Yusuf Abdulkadir",
       "Ahmad Durre Rehman",
+      "Hsiang-Chen Yeh",
       "Ishita Ahelleya",
       "Harleen Sachdev",
     ];
@@ -66,11 +69,13 @@ describe("team page", () => {
     added.forEach((name, i) => {
       expect(cards[existing.length + i]).toContain(name);
       expect(cards[existing.length + i]).toContain("Core Contributor");
-      // Preserve both supplied contributor portraits and their profile links.
+      // Check each contributor portrait.
       if (name === "Alexander Poon") {
         expect(screen.getByAltText(name)).toHaveAttribute("src", "/headshots/alexander-poon.webp");
       } else if (name === "Ahmad Durre Rehman") {
         expect(screen.getByAltText(name)).toHaveAttribute("src", "/headshots/ahmad-durre-rehman.jpg?v=20261013");
+      } else if (name === "Hsiang-Chen Yeh") {
+        expect(screen.getByAltText(name)).toHaveAttribute("src", "/headshots/hsiang-chen-yeh.webp");
       } else if (name === "Yusuf Abdulkadir") {
         expect(screen.getByAltText(name)).toHaveAttribute("src", "/headshots/yusuf-abdulkadir.webp");
       } else if (name === "Ishita Ahelleya") {
@@ -80,7 +85,7 @@ describe("team page", () => {
       } else {
         expect(screen.queryByAltText(name)).not.toBeInTheDocument();
       }
-      if (name !== "Ahmad Durre Rehman" && name !== "Alexander Poon") {
+      if (name !== "Ahmad Durre Rehman" && name !== "Alexander Poon" && name !== "Hsiang-Chen Yeh") {
         expect(screen.queryByRole("link", { name: new RegExp(name) })).not.toBeInTheDocument();
       }
     });
