@@ -74,6 +74,12 @@ export const MEMBERS: Member[] = [
     links: { linkedin: "https://linkedin.com/in/ahmad-durre-rehman-121577382" },
   },
   {
+    name: "Hsiang-Chen Yeh",
+    role: "Core Contributor",
+    photo: "/headshots/hsiang-chen-yeh.webp",
+    links: { linkedin: "https://www.linkedin.com/in/hsiang-chen-yeh-760bb02ba/" },
+  },
+  {
     name: "Ishita Ahelleya",
     role: "Core Contributor",
     photo: "/headshots/ishita-ahelleya.webp",
