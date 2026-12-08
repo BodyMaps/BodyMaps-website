@@ -948,3 +948,93 @@ def test_a_browser_that_already_has_the_original_gets_the_correction_on_its_next
     seen = np.asarray(nib.Nifti1Image.from_bytes(gzip.decompress(after.get_data())).dataobj)
     assert np.array_equal(seen, _corrected(original))
     assert "no-cache" in after.headers["Cache-Control"]
+
+
+
+# ---- the dataset folders follow the corrections --------------------------------------------------------------------
+# A saved correction is also put into the dataset's own mask folder (original kept in the backup folder), in the background
+# and without ever failing the save. services/dataset_publish.py has the detail; these tests pin that the endpoints call it.
+
+import hashlib
+import time
+
+import services.dataset_publish as dataset_publish
+
+
+def _sha(path):
+    return hashlib.sha256(open(path, "rb").read()).hexdigest()
+
+
+def _wait_for(condition, seconds=10):
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        if condition():
+            return True
+        time.sleep(0.05)
+    return condition()
+
+
+@pytest.fixture
+def publishing(env, monkeypatch):
+    client, original, who, tmp_path = env
+    backup = tmp_path / "backup"
+    backup.mkdir()
+    monkeypatch.setenv("DATASET_BACKUP_PATH", str(backup))
+    monkeypatch.setattr(dataset_publish, "_default_glb", lambda key, mask: b"glb")
+    mask = os.path.join(Constants.PANTS_PATH, "mask_only", PANTS, "combined_labels.nii.gz")
+    who.sign_in("approved", ["annotator"])
+    return client, original, who, backup, mask
+
+
+def test_a_shared_save_also_puts_the_correction_in_the_dataset_folder_and_keeps_the_original(publishing):
+    client, original, who, backup, mask = publishing
+    before, inode = _sha(mask), os.stat(mask).st_ino
+    fixed = _corrected(original)
+    response = _save_shared(client, fixed)
+    assert response.status_code == 200, response.get_json()
+    kept = backup / "PanTS" / "mask_only" / PANTS / "combined_labels.nii.gz"
+    assert _wait_for(lambda: kept.exists() and _sha(mask) != before)
+    assert np.array_equal(np.asanyarray(nib.load(mask).dataobj), dataset_publish.VIEWER_TO_DATASET[fixed])
+    assert _sha(kept) == before and os.stat(kept).st_ino == inode, "the backup is the original file itself"
+
+
+def test_nothing_is_published_when_no_backup_folder_is_set(publishing, monkeypatch):
+    client, original, who, backup, mask = publishing
+    monkeypatch.delenv("DATASET_BACKUP_PATH")
+    before = _sha(mask)
+    assert _save_shared(client, _corrected(original)).status_code == 200
+    time.sleep(0.5)
+    assert _sha(mask) == before and not any(backup.iterdir())
+
+
+def test_a_failure_while_publishing_never_fails_the_annotators_save(publishing, monkeypatch):
+    client, original, who, backup, mask = publishing
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("the disk fell over")
+    monkeypatch.setattr(dataset_publish, "publish", broken)
+    response = _save_shared(client, _corrected(original))
+    assert response.status_code == 200 and response.get_json()["saved"] is True
+    assert _shared_status(client)["exists"] is True
+
+
+def test_a_correction_with_a_label_the_dataset_has_no_number_for_is_saved_for_the_website_only(publishing):
+    client, original, who, backup, mask = publishing
+    before = _sha(mask)
+    odd = original.copy()
+    odd[0, 0, 0] = 33                       # a lesion class: it exists on the website, not in the dataset's numbering
+    assert _save_shared(client, odd).status_code == 200
+    assert _shared_status(client)["exists"] is True
+    time.sleep(0.5)
+    assert _sha(mask) == before and not (backup / "PanTS").exists()
+
+
+def test_reverting_puts_the_original_back_in_the_dataset_folder(publishing):
+    client, original, who, backup, mask = publishing
+    before, inode = _sha(mask), os.stat(mask).st_ino
+    assert _save_shared(client, _corrected(original)).status_code == 200
+    assert _wait_for(lambda: _sha(mask) != before)
+    revision = _shared_status(client)["revision"]
+    response = client.delete(f"/api/shared-annotation/{CASE}", headers={"If-Match": revision})
+    assert response.status_code == 200 and response.get_json()["reverted"] is True
+    assert _sha(mask) == before and os.stat(mask).st_ino == inode
