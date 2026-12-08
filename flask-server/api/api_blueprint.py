@@ -5,6 +5,7 @@ from services.atomic_write import atomic_destination
 from services.session_mesh_manifest import cached_manifest as cached_session_mesh_manifest
 from services.auto_segmentor import run_auto_segmentation, cancel_session, cancel_all_inference, max_parallel_jobs, pop_run_info
 from services import job_run_log, job_store, inference_pipeline
+from services import dataset_publish
 from services.public_errors import known_message, log_failure
 
 # Messages written for the person, listed by their fixed wording. A response sends one of these (or a general
@@ -9808,6 +9809,7 @@ def revert_shared_annotation(case_id):
                 pass
         _AI_METRICS_CACHE.pop(str(case_id).strip(), None)
         current_app.logger.info("SHARED annotation for case %s reverted by user %s", case_id, (current_user() or {}).get("id"))
+        dataset_publish.revert(_shared_case_key(case_id))        # the dataset folders get the original files back
     return jsonify({"reverted": True, "exists": False}), 200
 
 
@@ -10061,6 +10063,11 @@ def _save_segmentation_locked(case_id, shared=False):
         if shared:
             _write_shared_meta(case_id, labelmap_revision(destination))
             current_app.logger.info("SHARED annotation for case %s replaced by user %s", case_id, (current_user() or {}).get("id"))
+            # Also put the correction into the dataset folders (original kept in the backup folder). In the background and
+            # best effort: the annotator's save is already done and never waits for, or fails because of, this.
+            _meta = _read_shared_meta(case_id)
+            dataset_publish.queue_publish(_shared_case_key(case_id), destination, saved_by=_meta.get("saved_by_name"),
+                                          saved_at=_meta.get("saved_at"), version=_meta.get("version"))
 
         n_labelled = int(np.count_nonzero(np.asarray(out_img.dataobj)))
         current_app.logger.info("Saved segmentation for case %s (%d labelled voxels) to %s",

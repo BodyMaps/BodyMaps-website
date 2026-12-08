@@ -202,6 +202,37 @@ Two more things follow from serving files out of the overlay. (1) nginx needs th
 
 Sample preparation is account-bound, idempotent for its session UUID, mount-gated, and rate-limited. Each account can hold three pending samples; unused copies older than an hour are reclaimed on its next sample preparation. Removing a selection releases its copy unless inference has already claimed it. Preparation itself neither runs inference nor consumes a scan allowance. Run still uses the existing model permissions and quota checks. The 16 MiB limit applies only to automatic samples; it does not change user-upload limits, downsample scans, or change normal gallery ranking.
 
+#### Dataset folders and corrections
+
+The datasets live under one folder, each with the same four sub-folders (the layout used for the Hugging Face upload):
+
+```
+data/
+  PanTS/ CancerVerse/ AbdomenAtlas/      each: image_only/ mask_only/ profile_only/ render_only/
+```
+
+`PANTS_PATH`, `CANCERVERSE_PATH` and `ABDOMENATLAS_PATH` point at `data/<name>`. On bdmap1 the old folder names are shortcuts to
+these, so nothing that still uses them breaks.
+
+When an annotator uses **Save to JHU server** on a **PanTS** scan, the website keeps its own copy of the correction (in its
+label numbering, what every visitor sees) **and**, in the background, puts the correction into the dataset itself:
+
+| Where | What changes |
+|---|---|
+| `mask_only/<case>/combined_labels.nii.gz` | becomes the corrected mask, in the dataset's own numbering |
+| `mask_only/<case>/segmentations/<organ>.nii.gz` | only the voxels the correction added or removed (these files overlap each other, so they cannot be rebuilt from the combined mask) |
+| `render_only/<case>/<organ>.glb` | rebuilt for the organs the correction changed, when the dataset has a model for them |
+
+The **original of every replaced file** is kept once, the first time it is replaced, in `DATASET_BACKUP_PATH/PanTS/...` under the
+same names, as a second name for the same file (a hard link: nothing is copied, and it never changes). `ledger.jsonl` there records
+who saved each correction, when, and a checksum of the original; `ledger_organ_files.jsonl` lists the per-organ files and models.
+**Reverting** a shared annotation puts the original files back.
+
+It is off unless `DATASET_BACKUP_PATH` is set. A correction that uses a label the dataset has no number for (a lesion class, a custom
+structure) stays on the website only, and the reason is logged. CancerVerse and AbdomenAtlas corrections are not published, because
+their files cannot be rebuilt from a combined mask. A failure while publishing is logged and never fails the annotator's save.
+Code: `flask-server/services/dataset_publish.py`.
+
 #### Build the search/shuffle quality index
 
 Search and shuffle can rank cases by CT file size and thumbnail display quality without
