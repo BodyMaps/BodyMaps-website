@@ -17,6 +17,11 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    ignore:
+      # numpy 2.5 needs Python 3.12 or newer; the server (bdmap1) runs Python 3.11, where `pip install -r requirements.txt`
+      # then fails and every deploy stops. Drop this once the server's Python is upgraded.
+      - dependency-name: "numpy"
+        versions: [">=2.5"]
 
   - package-ecosystem: github-actions
     directory: /
