@@ -15,6 +15,7 @@ import { rollbackVolumeUpgrade } from "./viewer/volumeUpgrade";
 import { replaceVolumeTransaction } from "./viewer/replaceVolumeTransaction";
 import { addVolumeLabelmap } from "./viewer/addVolumeLabelmap";
 import { WHOLE_ORGAN_PART_IDS, wholeOrganDisplay } from "./viewer/wholeOrganDisplay";
+import { isGzipVolume, partsLayerVisibility } from "./viewer/partsLayer";
 import { createNiftiImageIdsAndCacheMetadata } from "./viewer/loadNiftiImageIds";
 import { parallelPair } from './viewer/parallelVolumes';
 import { encodeSegmentationSavePayload } from "./viewer/segmentationSavePayload";
@@ -153,6 +154,12 @@ export const DEFAULT_SEGMENTATION_CONFIG = {
 
 
 let segmentationId = "";
+// The second, view-only labelmap of an AbdomenAtlas case (liver segments, hepatic vessels; see helpers/viewer/partsLayer.ts).
+// It is drawn over the main one in the 2D views and is never the active segmentation, so it is never edited, saved or exported.
+let _partsSegmentationId = "";
+// The latest organ tick boxes and mask style, so the parts layer can catch up when it finishes loading after them.
+let _lastCheckState: boolean[] = [];
+let _lastSegmentationStyle: Record<string, unknown> = {};
 
 const viewportId1 = "CT_NIFTI_AXIAL";
 const viewportId2 = "CT_NIFTI_SAGITTAL";
@@ -177,6 +184,7 @@ type ViewerResourceContext = {
   key: string;
   engine: RenderingEngine | null;
   segmentationId: string | null;
+  partsSegmentationId: string | null;
   volumeIds: Set<string>;
   volumeImageIds: Map<string, Set<string>>;
   releasedVolumeIds: Set<string>;
@@ -332,21 +340,23 @@ function _clearViewerAnnotations() {
 }
 
 function _removeContextSegmentation(context: ViewerResourceContext) {
-  if (!context.segmentationId) return;
-  for (const viewportId of MPR_VIEWPORT_IDS) {
-    try {
-      (segmentation as any).removeSegmentationRepresentations?.(viewportId, {
-        segmentationId: context.segmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-      });
-    } catch {
-      /* representation already gone */
+  for (const id of [context.segmentationId, context.partsSegmentationId]) {
+    if (!id) continue;
+    for (const viewportId of MPR_VIEWPORT_IDS) {
+      try {
+        (segmentation as any).removeSegmentationRepresentations?.(viewportId, {
+          segmentationId: id,
+          type: csToolsEnums.SegmentationRepresentations.Labelmap,
+        });
+      } catch {
+        /* representation already gone */
+      }
     }
-  }
-  try {
-    (segmentation as any).removeSegmentation?.(context.segmentationId);
-  } catch {
-    /* segmentation already gone */
+    try {
+      (segmentation as any).removeSegmentation?.(id);
+    } catch {
+      /* segmentation already gone */
+    }
   }
 }
 
@@ -391,6 +401,7 @@ function _disposeViewerContext(context: ViewerResourceContext) {
     _activeViewerContext = null;
     _currentCtVolumeId = null;
     segmentationId = "";
+    _partsSegmentationId = "";
     _lastColorLUT = null;
     _organCentroids = null;
     _customSegmentLabels = {};
@@ -611,7 +622,7 @@ export function subscribeToVolumeProgress(
 // tool registration. Mirrors the guard in compareViewer.ts.
 let _cornerstoneInited = false;
 
-export async function renderVisualization(ref1: HTMLDivElement, ref2: HTMLDivElement, ref3: HTMLDivElement, convertedColorLUT: ColorLUT, ctUrl: string, segUrl: string | undefined, _setLoading: React.Dispatch<React.SetStateAction<boolean>>, opts?: { ctImageIds?: string[]; resourceKey?: string; signal?: AbortSignal; customLabels?: SavedStructures; detectModality?: boolean; scanName?: string }) {
+export async function renderVisualization(ref1: HTMLDivElement, ref2: HTMLDivElement, ref3: HTMLDivElement, convertedColorLUT: ColorLUT, ctUrl: string, segUrl: string | undefined, _setLoading: React.Dispatch<React.SetStateAction<boolean>>, opts?: { ctImageIds?: string[]; resourceKey?: string; signal?: AbortSignal; customLabels?: SavedStructures; detectModality?: boolean; scanName?: string; partsSegUrl?: string }) {
     if (!_cornerstoneInited) {
         coreInit();
         niftiImageLoaderInit();
@@ -626,6 +637,7 @@ export async function renderVisualization(ref1: HTMLDivElement, ref2: HTMLDivEle
         key,
         engine: null,
         segmentationId: null,
+        partsSegmentationId: null,
         volumeIds: new Set(),
         volumeImageIds: new Map(),
         releasedVolumeIds: new Set(),
@@ -884,6 +896,13 @@ export async function renderVisualization(ref1: HTMLDivElement, ref2: HTMLDivEle
         registerNewSegmentColor(Number(index), entry.color);
     }
     renderingEngine.renderViewports(viewportInputArray.map((viewport) => viewport.viewportId));
+    // The AbdomenAtlas parts layer loads after the viewer is ready, so a slow or missing map never holds up the scan.
+    if (opts?.partsSegUrl && segmentationVolume) {
+        const partsUrl = opts.partsSegUrl;
+        void _attachPartsLayer(context, partsUrl, opts?.signal).catch((error) => {
+            if (!context.disposed) console.warn("The liver segments layer could not be loaded; the viewer keeps the main mask.", error);
+        });
+    }
 
     // Local DICOM can be any modality (MR, PET, …), so the CT window presets are
     // meaningless — seed the viewer with the scan's *own* VOI from the DICOM header
@@ -925,6 +944,7 @@ export async function renderVisualization(ref1: HTMLDivElement, ref2: HTMLDivEle
 
 
 export function setVisibilities(checkState: boolean[]) {
+    _lastCheckState = [...checkState];
     // A whole organ drawn as the sum of its parts (the pancreas) shows its parts in its own colour.
     const { visible, borrowed } = wholeOrganDisplay(checkState);
     for (let i = 1; i < visible.length; i++) {
@@ -946,12 +966,83 @@ export function setVisibilities(checkState: boolean[]) {
     } catch {
         /* segmentation not loaded yet */
     }
+    _applyPartsVisibility();
     if (currentRenderingEngine) {
         currentRenderingEngine.renderViewports([viewportId1, viewportId2, viewportId3]);
         currentRenderingEngine.render();
     }
 
 };
+
+/** Show each label of the parts layer when its organ box is ticked. */
+function _applyPartsVisibility() {
+    if (!_partsSegmentationId) return;
+    const target = { segmentationId: _partsSegmentationId, type: csToolsEnums.SegmentationRepresentations.Labelmap };
+    for (const [id, visible] of partsLayerVisibility(_lastCheckState)) {
+        // Cornerstone ignores a visibility change for a segment its representations have not registered, and only
+        // setActiveSegmentIndex registers one. This touches the parts layer only; the brush keeps the main layer.
+        try {
+            segmentation.segmentIndex.setActiveSegmentIndex(_partsSegmentationId, id);
+        } catch {
+            /* segmentation not added yet */
+        }
+        for (const viewportId of MPR_VIEWPORT_IDS) {
+            try {
+                segmentation.config.visibility.setSegmentIndexVisibility(viewportId, target, id, visible);
+            } catch {
+                /* representation not attached yet */
+            }
+        }
+    }
+}
+
+/** Attach the parts layer to every 2D view, over the main labelmap, and keep the main one active for the brush. */
+async function _addPartsRepresentations() {
+    if (!_partsSegmentationId || !_lastColorLUT || !currentRenderingEngine || !cache.getVolume(_partsSegmentationId)) return;
+    for (const viewportId of MPR_VIEWPORT_IDS) {
+        try {
+            (segmentation as any).removeSegmentationRepresentations?.(viewportId, {
+                segmentationId: _partsSegmentationId,
+                type: csToolsEnums.SegmentationRepresentations.Labelmap,
+            });
+        } catch {
+            /* nothing to remove */
+        }
+        await addVolumeLabelmap(currentRenderingEngine, viewportId, _partsSegmentationId, _lastColorLUT);
+        if (segmentationId) segmentation.activeSegmentation.setActiveSegmentation(viewportId, segmentationId);
+    }
+    segmentation.config.style.setStyle(
+        { type: csToolsEnums.SegmentationRepresentations.Labelmap, segmentationId: _partsSegmentationId },
+        _lastSegmentationStyle as Parameters<typeof segmentation.config.style.setStyle>[1]
+    );
+    _applyPartsVisibility();
+    currentRenderingEngine.renderViewports([viewportId1, viewportId2, viewportId3]);
+}
+
+/** Load an AbdomenAtlas case's parts map and lay it over the main labelmap. A case without one is skipped quietly. */
+async function _attachPartsLayer(context: ViewerResourceContext, url: string, signal?: AbortSignal) {
+    const available = await fetch(url, { method: "HEAD", signal }).then(isGzipVolume).catch(() => false);
+    if (!available) return;
+    _throwIfViewerLoadStale(context, signal);
+    const partsId = `bodymaps-parts-${context.key}-g${context.generation}`;
+    context.volumeIds.add(partsId);
+    const imageIds = await createNiftiImageIdsAndCacheMetadata({ url });
+    if (!imageIds.length) return;
+    _claimVolumeImages(context, partsId, imageIds);
+    _throwIfViewerLoadStale(context, signal);
+    const volume = await volumeLoader.createAndCacheVolume(partsId, { imageIds });
+    _throwIfViewerLoadStale(context, signal);
+    await volume.load();
+    _throwIfViewerLoadStale(context, signal);
+    segmentation.addSegmentations([{
+        segmentationId: partsId,
+        representation: { type: SegmentationRepresentations.Labelmap, data: { imageIds, volumeId: partsId } },
+    }]);
+    segmentation.segmentationStyle.setStyle({ type: SegmentationRepresentations.Labelmap, segmentationId: partsId }, DEFAULT_SEGMENTATION_CONFIG);
+    context.partsSegmentationId = partsId;
+    _partsSegmentationId = partsId;
+    await _addPartsRepresentations();
+}
 
 
 // Each part of a whole organ is drawn in the whole organ's colour while it is borrowed, and in its own
@@ -993,6 +1084,13 @@ function _detachSegmentColor(viewportId: string, segmentIndex: number) {
 // (DEFAULT_SEGMENTATION_CONFIG) and is shown whenever the fill is above 0. SegmentationStyle.setStyle merges onto the
 // existing style by default (its `merge` param defaults to true).
 function _setSegmentationStyle(style: Record<string, unknown>) {
+    _lastSegmentationStyle = { ..._lastSegmentationStyle, ...style };
+    if (_partsSegmentationId) {
+        segmentation.config.style.setStyle(
+            { type: csToolsEnums.SegmentationRepresentations.Labelmap, segmentationId: _partsSegmentationId },
+            style as Parameters<typeof segmentation.config.style.setStyle>[1]
+        );
+    }
     segmentation.config.style.setStyle(
         { type: csToolsEnums.SegmentationRepresentations.Labelmap, segmentationId },
         style as Parameters<typeof segmentation.config.style.setStyle>[1]
@@ -2148,6 +2246,8 @@ async function _rebuildSegmentationRepresentations() {
     await addVolumeLabelmap(currentRenderingEngine, viewportId, segmentationId, _lastColorLUT);
     segmentation.activeSegmentation.setActiveSegmentation(viewportId, segmentationId);
   }
+  // setVolumes replaced the parts layer's actor too.
+  await _addPartsRepresentations();
 }
 
 /**
