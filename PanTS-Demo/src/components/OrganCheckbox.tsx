@@ -64,6 +64,64 @@ export function groupCheckState(slots: number[], checkState: boolean[]): boolean
 	return selected === 0 ? false : selected === slots.length ? true : "mixed";
 }
 
+type OrganRowProps = {
+	id: number;
+	label: string;
+	color: number[] | Color | undefined;
+	checkState: boolean[];
+	setCheckState: React.Dispatch<React.SetStateAction<boolean[]>>;
+	onJumpToOrgan?: (label: number) => void;
+};
+
+/**
+ * One organ in the list. Every row has the same shape as a group row, so siblings line up whether or not
+ * they have children: a chevron-sized slot, then the colour chip and the jump button. The chip is the
+ * checkbox: a coloured frame means the organ is shown, no frame means it is hidden. Only the top-level
+ * systems keep a tick box, as their toggle-all.
+ */
+function OrganRow({ id, label, color, checkState, setCheckState, onJumpToOrgan }: OrganRowProps) {
+	const rgb = color ? `rgb(${color[0]}, ${color[1]}, ${color[2]})` : "gray";
+	const on = !!checkState[id];
+	const toggle = () => {
+		track("viewer_toggle_organ");
+		setCheckState((prev) => {
+			const next = [...prev];
+			next[id] = !next[id];
+			return next;
+		});
+	};
+	return (
+		<div className="vp-organs__row flex items-center gap-2">
+			<span aria-hidden="true" className="vp-organs__slot" />
+			<button
+				type="button"
+				role="checkbox"
+				aria-checked={on}
+				aria-label={label}
+				className={`vp-organ-chip text-white text-md rounded-md p-1 cursor-pointer ${on ? "is-on" : ""}`}
+				style={{ "--chip-color": rgb } as React.CSSProperties}
+				onClick={toggle}
+			>
+				{label}
+			</button>
+			{onJumpToOrgan && (
+				<button
+					type="button"
+					className="vp-organs__jump"
+					title={`Jump to ${label}`}
+					aria-label={`Jump to ${label}`}
+					onClick={(e) => {
+						e.stopPropagation();
+						onJumpToOrgan(id);
+					}}
+				>
+					<IconCurrentLocation size={15} />
+				</button>
+			)}
+		</div>
+	);
+}
+
 function Checked({
 	OrganSystem,
 	system,
@@ -76,6 +134,7 @@ function Checked({
 	const [collapsed, setCollapsed] = useState(false);
 	const groupState = groupCheckState(systemOrganSlots(OrganSystem, system), checkState);
 	const partialToggled = groupState === true;
+	const chipState = partialToggled ? "is-on" : groupState === "mixed" ? "is-mixed" : "";
 	const updateToggle = (toggled: boolean) => {
 		if (!OrganSystem[system]) return;
 		track("viewer_toggle_organ");
@@ -93,124 +152,84 @@ function Checked({
   }
 
 	if (!OrganSystem[system] || level > 1) return null;
+	const listId = `organ-group-${system.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
 	return (
-		<div className={`flex gap-2 flex-col ${level === 0 ? "" : "pl-8"}`}>
-			<div className="flex justify-between items-center">
-				{!color ? (
-					<>
-						<button
-							type="button"
-							className="flex items-center gap-2 cursor-pointer"
-							aria-label={level === 0 ? system : `${system} organs`}
-							aria-expanded={collapsed}
-							aria-controls={`organ-group-${system.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`}
-							onClick={() => setCollapsed((prev) => !prev)}
-						>
-							<IconChevronRight
-								className={`vp-organs__chevron ${
-									collapsed ? "is-open" : ""
-								}`}
-							/>
-							<span className="text-white text-lg">
-								{system}
-							</span>
-						</button>
-						<button
-							type="button"
-							role="checkbox"
-							aria-checked={groupState}
-							aria-label={`Toggle ${system}`}
-							className={`vp-checkbox ${partialToggled ? "vp-checkbox--on" : ""}`}
-							onClick={() => updateToggle(!partialToggled)}
-						>
-							{partialToggled && <IconCheck size={13} stroke={3} />}
-						</button>
-					</>
-				) : (
-					<>
-						<button
-							type="button"
-							className="flex items-center gap-1 mb-1 cursor-pointer"
-							aria-label={level === 0 ? system : `${system} organs`}
-							aria-expanded={collapsed}
-							aria-controls={`organ-group-${system.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`}
-							onClick={() => setCollapsed((prev) => !prev)}
-						>
-							<IconChevronRight
-								className={`vp-organs__chevron ${
-									collapsed ? "is-open" : ""
-								}`}
-							/>
-							<span
-								className={`vp-organ-chip text-white text-md rounded-md p-1 cursor-pointer ${
-										partialToggled ? "is-on" : ""
-                }`}
-                style={{ "--chip-color": color } as React.CSSProperties}
-							>
-								{system}
-							</span>
-						</button>
-						<button type="button" role="checkbox" aria-checked={groupState} aria-label={system} className={`vp-checkbox ${partialToggled ? "vp-checkbox--on" : ""}`} onClick={() => updateToggle(!partialToggled)}>{partialToggled && <IconCheck size={13} stroke={3} />}</button>
-					</>
-				)}
-			</div>
+		<div className="flex gap-2 flex-col">
+			{level === 0 ? (
+				// A top-level system: the name opens and closes it, and its tick box shows or hides everything in it.
+				<div className="vp-organs__row flex items-center gap-2">
+					<button
+						type="button"
+						className="vp-organs__toggle flex items-center gap-2 cursor-pointer"
+						aria-label={system}
+						aria-expanded={collapsed}
+						aria-controls={listId}
+						onClick={() => setCollapsed((prev) => !prev)}
+					>
+						<IconChevronRight className={`vp-organs__chevron ${collapsed ? "is-open" : ""}`} />
+						<span className="text-white text-lg">{system}</span>
+					</button>
+					<button
+						type="button"
+						role="checkbox"
+						aria-checked={groupState}
+						aria-label={`Toggle ${system}`}
+						className={`vp-checkbox ml-auto ${partialToggled ? "vp-checkbox--on" : ""}`}
+						onClick={() => updateToggle(!partialToggled)}
+					>
+						{partialToggled && <IconCheck size={13} stroke={3} />}
+					</button>
+				</div>
+			) : (
+				// A sub-group (Pancreas, Kidneys): the chevron opens it, and its chip shows or hides all of it, like an
+				// organ chip. A full frame means all of it is shown, a faint frame some of it.
+				<div className="vp-organs__row flex items-center gap-2">
+					<button
+						type="button"
+						className="vp-organs__toggle flex items-center cursor-pointer"
+						aria-label={`${system} organs`}
+						aria-expanded={collapsed}
+						aria-controls={listId}
+						onClick={() => setCollapsed((prev) => !prev)}
+					>
+						<IconChevronRight className={`vp-organs__chevron ${collapsed ? "is-open" : ""}`} />
+					</button>
+					<button
+						type="button"
+						role="checkbox"
+						aria-checked={groupState}
+						aria-label={system}
+						className={`vp-organ-chip text-white text-md rounded-md p-1 cursor-pointer ${chipState}`}
+						style={{ "--chip-color": color ?? "gray" } as React.CSSProperties}
+						onClick={() => updateToggle(!partialToggled)}
+					>
+						{system}
+					</button>
+				</div>
+			)}
 			<div
 				hidden={!collapsed}
-				className={`flex flex-col gap-2 transition-all duration-100 origin-top ${
+				className={`vp-organs__children flex flex-col gap-2 transition-all duration-100 origin-top ${
 					!collapsed ? "hidden scale-y-0" : "scale-y-100"
 				}`}
-				id={`organ-group-${system.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`}
+				id={listId}
 			>
-				{OrganSystem[system].map((organ, idx) => {
+				{OrganSystem[system].map((organ) => {
 					if (typeof organ === "string") {
-						const color = labelColorMap[getOrganIdx(organ) + 1];
-						const rgb = color
-							? `rgb(${color[0]}, ${color[1]}, ${color[2]})`
-							: "gray";
+						const id = getOrganIdx(organ) + 1;
 						return (
-							<div className={`vp-organs__row flex items-center gap-2 ${level == 0 ? "pl-8" : "pl-5"} `} key={idx}>
-								<span aria-hidden="true" style={{ width: 18, height: 18, flexShrink: 0 }} />
-								<button
-									type="button"
-									role="checkbox"
-									aria-checked={!!checkState[getOrganIdx(organ) + 1]}
-									aria-label={organ.replaceAll('_', ' ')}
-									className={`vp-organ-chip text-white text-md rounded-md p-1 cursor-pointer ${
-										checkState[getOrganIdx(organ) + 1] ? "is-on" : ""
-									}`}
-									style={{ "--chip-color": rgb } as React.CSSProperties}
-									onClick={() => {
-						track("viewer_toggle_organ");
-										setCheckState((prev) => {
-											const newCheckState = [...prev];
-											newCheckState[getOrganIdx(organ) + 1] =
-												!newCheckState[getOrganIdx(organ) + 1];
-											return newCheckState;
-										});
-									}}
-								>
-									{organ.replaceAll('_', ' ')}
-								</button>
-								{onJumpToOrgan && (
-									<button
-										type="button"
-										className="vp-organs__jump"
-										title={`Jump to ${organ.replaceAll('_', ' ')}`}
-										aria-label={`Jump to ${organ.replaceAll('_', ' ')}`}
-										onClick={(e) => {
-											e.stopPropagation();
-											onJumpToOrgan(getOrganIdx(organ) + 1);
-										}}
-									>
-										<IconCurrentLocation size={15} />
-									</button>
-								)}
-							</div>
+							<OrganRow
+								key={organ}
+								id={id}
+								label={organ.replaceAll("_", " ")}
+								color={labelColorMap[id]}
+								checkState={checkState}
+								setCheckState={setCheckState}
+								onJumpToOrgan={onJumpToOrgan}
+							/>
 						);
-					} else if (
-						typeof organ === "object" &&
-						Object.keys(organ).length === 1
-					) {
+					}
+					if (typeof organ === "object" && Object.keys(organ).length === 1) {
 						const organKey: AllSystems = Object.keys(organ)[0] as AllSystems;
 						return (
 							<Checked
@@ -225,6 +244,7 @@ function Checked({
 							/>
 						);
 					}
+					return null;
 				})}
 			</div>
 		</div>
@@ -301,48 +321,18 @@ function OrganCheckbox({
 			{customOrgans.length > 0 && (
 				<div className="flex gap-2 flex-col">
 					<div className="text-white text-lg">Custom Classes</div>
-					<div className="flex flex-col gap-2">
-						{customOrgans.map((organ) => {
-							const color = labelColorMap[organ.id];
-							const rgb = color
-								? `rgb(${color[0]}, ${color[1]}, ${color[2]})`
-								: "gray";
-							return (
-								<div className="flex items-center gap-2 pl-8" key={organ.id}>
-									<span aria-hidden="true" style={{ width: 18, height: 18, flexShrink: 0 }} />
-									<div
-										className={`vp-organ-chip text-white text-md rounded-md p-1 cursor-pointer ${
-											checkState[organ.id] ? "is-on" : ""
-										}`}
-										style={{ "--chip-color": rgb } as React.CSSProperties}
-										onClick={() => {
-							track("viewer_toggle_organ");
-											setCheckState((prev) => {
-												const newCheckState = [...prev];
-												newCheckState[organ.id] = !newCheckState[organ.id];
-												return newCheckState;
-											});
-										}}
-									>
-										{organ.label}
-									</div>
-									{onJumpToOrgan && (
-										<button
-											type="button"
-											className="vp-organs__jump"
-											title={`Jump to ${organ.label}`}
-											aria-label={`Jump to ${organ.label}`}
-											onClick={(e) => {
-												e.stopPropagation();
-												onJumpToOrgan(organ.id);
-											}}
-										>
-											<IconCurrentLocation size={15} />
-										</button>
-									)}
-								</div>
-							);
-						})}
+					<div className="vp-organs__children flex flex-col gap-2">
+						{customOrgans.map((organ) => (
+							<OrganRow
+								key={organ.id}
+								id={organ.id}
+								label={organ.label}
+								color={labelColorMap[organ.id]}
+								checkState={checkState}
+								setCheckState={setCheckState}
+								onJumpToOrgan={onJumpToOrgan}
+							/>
+						))}
 					</div>
 				</div>
 			)}

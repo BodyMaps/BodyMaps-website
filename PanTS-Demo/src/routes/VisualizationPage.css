@@ -1417,9 +1417,15 @@
   border: 2px solid transparent;
 }
 
-.vp-organ-chip:hover,
 .vp-organ-chip.is-on {
   border-color: var(--chip-color, gray);
+}
+
+/* The frame says what is shown, so hovering a hidden chip only hints at it. A sub-group with only some of
+   its organs shown gets the same faint frame in its colour. */
+.vp-organ-chip:not(.is-on):hover,
+.vp-organ-chip.is-mixed {
+  border-color: color-mix(in srgb, var(--chip-color, gray) 45%, transparent);
 }
 
 .vp-organs__chevron {
@@ -1439,6 +1445,35 @@
 
 .vp-organs__chevron.is-open {
   transform: rotate(90deg);
+}
+
+/* Organ rows share one shape, so siblings line up whether or not they have children: a chevron-sized slot,
+   the chip, the jump button, and the tick box in the right-hand column. Children are indented by one slot
+   plus the row gap, so a child's chevron sits under its parent's name. */
+.vp-organs__slot {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+}
+
+.vp-organs__children {
+  padding-left: 26px;
+}
+
+/* The site-wide button style (padding, dark fill, border) would give a group's disclosure button a grey box
+   and make an organ's chip (a button) larger than a group's chip (a span). Both are set here, so every row
+   starts at the same x and every chip is the same size. */
+.vp-organs__toggle {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.vp-organs .vp-organ-chip {
+  padding: 2px 8px;
+  background: transparent;
+  line-height: 1.4;
+  text-align: left;
 }
 
 /* "Jump to organ" target button next to each organ — centers the MPR on that organ. */

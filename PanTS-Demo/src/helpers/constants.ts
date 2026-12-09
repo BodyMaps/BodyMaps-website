@@ -1,7 +1,7 @@
 import type { Color } from "@cornerstonejs/core/types";
 import type {
     APP_CONSTANTS_TYPE,
-    cornerstoneCustomColorLUTType, MiscColorMapType,
+    cornerstoneCustomColorLUTType, MiscColorMapType, SubSystemsType,
     OrganSystemsType,
     SegmentationCategories,
     SubSystems,
@@ -269,6 +269,18 @@ export const MiscColorMap: MiscColorMapType = {
 	"Liver": [205, 92, 92]
 }
 
+const PANCREAS_GROUP: SubSystemsType = {
+	Pancreas: [
+		"pancreas",
+		"pancreas_body",
+		"pancreas_head",
+		"pancreas_tail",
+		"pancreatic_duct",
+		"pancreatic_lesion",
+	],
+};
+const COLON_GROUP: SubSystemsType = { Colon: ["colon", "colon_lesion"] };
+
 export const OrganSystems: OrganSystemsType = {
 	"Vascular System": [
 		"aorta",
@@ -284,34 +296,26 @@ export const OrganSystems: OrganSystemsType = {
 	// bladder
 	"Skeletal System": ["femur_left", "femur_right"],
 
+	// Anatomical order: the GI tract from top to bottom, then the liver and biliary tree, then the pancreas.
+	// Each lesion sits in its organ's group.
 	"Digestive System": [
-		{
-			Pancreas: [
-				"pancreas",
-				"pancreas_body",
-				"pancreas_head",
-				"pancreas_tail",
-				"pancreatic_duct",
-				"pancreatic_lesion",
-			],
-		},
-		{ Colon: ["colon", "colon_lesion"] },
+		"stomach",
 		"duodenum",
 		"intestine",
-		"stomach",
-		"liver",
-		"liver_lesion",
-		"common_bile_duct",
+		COLON_GROUP,
+		{ Liver: ["liver", "liver_lesion"] },
 		"gall_bladder",
+		"common_bile_duct",
 		"cbd_stent",
+		PANCREAS_GROUP,
 	],
 	"Respiratory System": ["lung_left", "lung_right"],
 	"Reproductive System": ["prostate"],
 	"Lymphatic System": ["spleen"],
 };
 
-// The organ groups of an AbdomenAtlas case: the PanTS groups plus the structures only it has. The liver becomes a group of its own
-// (the liver, its lesion, its hepatic vessels and its eight segments), the way the pancreas is one with its parts; the segments
+// The organ groups of an AbdomenAtlas case: the PanTS groups plus the structures only it has, in the same anatomical order. The
+// Liver group adds its hepatic vessels and its eight segments, the way the pancreas is one with its parts; the segments
 // and vessels are 3D meshes only, the liver stays whole in the 2D overlay.
 export const AtlasOrganSystems: OrganSystemsType = {
 	...OrganSystems,
@@ -322,8 +326,11 @@ export const AtlasOrganSystems: OrganSystemsType = {
 		"portal_vein_and_splenic_vein",
 	],
 	"Digestive System": [
-		...OrganSystems["Digestive System"].filter((organ) => organ !== "liver" && organ !== "liver_lesion"),
 		"esophagus",
+		"stomach",
+		"duodenum",
+		"intestine",
+		COLON_GROUP,
 		"rectum",
 		{
 			Liver: [
@@ -340,6 +347,10 @@ export const AtlasOrganSystems: OrganSystemsType = {
 				"liver_segment_8",
 			],
 		},
+		"gall_bladder",
+		"common_bile_duct",
+		"cbd_stent",
+		PANCREAS_GROUP,
 	],
 };
 
