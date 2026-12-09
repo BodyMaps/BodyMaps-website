@@ -14,6 +14,7 @@ import { assertCurrentViewerTarget, type ViewerOperationTarget } from "./viewer/
 import { rollbackVolumeUpgrade } from "./viewer/volumeUpgrade";
 import { replaceVolumeTransaction } from "./viewer/replaceVolumeTransaction";
 import { addVolumeLabelmap } from "./viewer/addVolumeLabelmap";
+import { WHOLE_ORGAN_PART_IDS, wholeOrganDisplay } from "./viewer/wholeOrganDisplay";
 import { createNiftiImageIdsAndCacheMetadata } from "./viewer/loadNiftiImageIds";
 import { parallelPair } from './viewer/parallelVolumes';
 import { encodeSegmentationSavePayload } from "./viewer/segmentationSavePayload";
@@ -924,13 +925,16 @@ export async function renderVisualization(ref1: HTMLDivElement, ref2: HTMLDivEle
 
 
 export function setVisibilities(checkState: boolean[]) {
-    for (let i = 1; i < checkState.length; i++) {
+    // A whole organ drawn as the sum of its parts (the pancreas) shows its parts in its own colour.
+    const { visible, borrowed } = wholeOrganDisplay(checkState);
+    for (let i = 1; i < visible.length; i++) {
         if (!segmentation.getActiveSegmentation(viewportId1)) return;
         segmentation.segmentIndex.setActiveSegmentIndex(segmentationId, i);
-        segmentation.config.visibility.setSegmentIndexVisibility(viewportId1, { segmentationId: segmentationId, type: csToolsEnums.SegmentationRepresentations.Labelmap }, i, checkState[i]);
-        segmentation.config.visibility.setSegmentIndexVisibility(viewportId2, { segmentationId: segmentationId, type: csToolsEnums.SegmentationRepresentations.Labelmap }, i, checkState[i]);
-        segmentation.config.visibility.setSegmentIndexVisibility(viewportId3, { segmentationId: segmentationId, type: csToolsEnums.SegmentationRepresentations.Labelmap }, i, checkState[i]);
+        segmentation.config.visibility.setSegmentIndexVisibility(viewportId1, { segmentationId: segmentationId, type: csToolsEnums.SegmentationRepresentations.Labelmap }, i, visible[i]);
+        segmentation.config.visibility.setSegmentIndexVisibility(viewportId2, { segmentationId: segmentationId, type: csToolsEnums.SegmentationRepresentations.Labelmap }, i, visible[i]);
+        segmentation.config.visibility.setSegmentIndexVisibility(viewportId3, { segmentationId: segmentationId, type: csToolsEnums.SegmentationRepresentations.Labelmap }, i, visible[i]);
     }
+    _applyWholeOrganColors(borrowed);
     // The loop above walks setActiveSegmentIndex through every id — restore the one the
     // brush is targeting, or edits would silently land on the last organ in the list.
     // Guarded: this effect also fires on mount, before the segmentation exists, and
@@ -948,6 +952,41 @@ export function setVisibilities(checkState: boolean[]) {
     }
 
 };
+
+
+// Each part of a whole organ is drawn in the whole organ's colour while it is borrowed, and in its own
+// colour otherwise. The colours come from _lastColorLUT, which a user's recolour also updates, and are
+// only set where they differ, so a toggle that does not touch the pancreas queues no extra render.
+function _applyWholeOrganColors(borrowed: ReadonlyMap<number, number>) {
+    if (!_lastColorLUT) return;
+    for (const part of WHOLE_ORGAN_PART_IDS) {
+        const source = borrowed.get(part) ?? part;
+        const color = _lastColorLUT[source];
+        if (!color) continue;
+        for (const viewportId of MPR_VIEWPORT_IDS) {
+            try {
+                const current = segmentation.config.color.getSegmentIndexColor(viewportId, segmentationId, part);
+                if (current && current.every((value, k) => value === color[k])) continue;
+                _detachSegmentColor(viewportId, part);
+                segmentation.config.color.setSegmentIndexColor(viewportId, segmentationId, part, [...color] as Color);
+            } catch {
+                // viewport not yet initialised
+            }
+        }
+    }
+}
+
+// setSegmentIndexColor writes into the colour array the viewport's LUT holds for that segment. Cornerstone's
+// deepClone returns its input unchanged whenever structuredClone exists, so that array is the very one in
+// _lastColorLUT (and in the other panes' LUTs). Give this pane its own copy first, so painting a part in the
+// whole organ's colour cannot overwrite the part's own colour that _lastColorLUT keeps for restoring it.
+function _detachSegmentColor(viewportId: string, segmentIndex: number) {
+    const representation = segmentation.state.getSegmentationRepresentations(viewportId, { segmentationId })?.[0];
+    if (!representation) return;
+    const lut = segmentation.state.getColorLUT(representation.colorLUTIndex);
+    const entry = lut?.[segmentIndex];
+    if (entry) lut[segmentIndex] = [...entry] as Color;
+}
 
 
 // The fill (the solid organ colour wash) is adjustable, 0–1; the border traced around each segment keeps its fixed look
