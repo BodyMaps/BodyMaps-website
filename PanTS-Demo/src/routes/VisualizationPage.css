@@ -1417,9 +1417,15 @@
   border: 2px solid transparent;
 }
 
-.vp-organ-chip:hover,
 .vp-organ-chip.is-on {
   border-color: var(--chip-color, gray);
+}
+
+/* The frame says what is shown, so hovering a hidden chip only hints at it. A sub-group with only some of
+   its organs shown gets the same faint frame in its colour. */
+.vp-organ-chip:not(.is-on):hover,
+.vp-organ-chip.is-mixed {
+  border-color: color-mix(in srgb, var(--chip-color, gray) 45%, transparent);
 }
 
 .vp-organs__chevron {

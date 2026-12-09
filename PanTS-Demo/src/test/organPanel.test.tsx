@@ -180,7 +180,7 @@ describe("groupCheckState / systemOrganSlots", () => {
 		expect(liver).toEqual({ Liver: ["liver", "liver_lesion"] });
 	});
 
-	it("gives every row the same shape, so siblings line up and every tick box is in the last column", () => {
+	it("gives every row the same shape, and keeps tick boxes only on the top-level systems", () => {
 		render(<Panel initial />);
 		fireEvent.click(screen.getByRole("button", { name: "Digestive System" }));
 		fireEvent.click(screen.getByRole("button", { name: "Pancreas organs" }));
@@ -193,19 +193,29 @@ describe("groupCheckState / systemOrganSlots", () => {
 		expect(rows).toContain(pancreas);
 		for (const row of [duodenum, pancreas]) {
 			expect(row.firstElementChild?.matches(".vp-organs__slot, button[aria-expanded]")).toBe(true);
-			expect(row.lastElementChild).toHaveClass("vp-checkbox");
 		}
-		// A single organ's box mirrors its chip, toggles it, and is not announced a second time.
-		const box = duodenum.lastElementChild as HTMLElement;
-		expect(box).toHaveAttribute("aria-hidden", "true");
-		expect(box).toHaveClass("vp-checkbox--on");
-		fireEvent.click(box);
-		expect(screen.getByRole("checkbox", { name: "duodenum" })).toHaveAttribute("aria-checked", "false");
-		expect(box).not.toHaveClass("vp-checkbox--on");
+		// No tick box on any organ or sub-group row: the chip's coloured frame shows what is on.
+		expect(list.querySelector(".vp-checkbox")).toBeNull();
+		const chip = screen.getByRole("checkbox", { name: "duodenum" });
+		expect(chip).toHaveClass("vp-organ-chip", "is-on");
+		fireEvent.click(chip);
+		expect(chip).toHaveAttribute("aria-checked", "false");
+		expect(chip).not.toHaveClass("is-on");
+		// The system keeps its toggle-all tick box.
+		expect(screen.getByRole("checkbox", { name: "Toggle Digestive System" })).toHaveClass("vp-checkbox");
+		// The Pancreas chip toggles the whole group and shows a faint frame while only some parts are on.
+		const pancreasChip = screen.getByRole("checkbox", { name: "Pancreas" });
+		fireEvent.click(screen.getByRole("checkbox", { name: "pancreas head" }));
+		expect(pancreasChip).toHaveAttribute("aria-checked", "mixed");
+		expect(pancreasChip).toHaveClass("is-mixed");
+		fireEvent.click(pancreasChip);
+		expect(pancreasChip).toHaveAttribute("aria-checked", "true");
+		expect(screen.getByRole("checkbox", { name: "pancreas head" })).toHaveAttribute("aria-checked", "true");
 		// The pancreas parts are one step in, inside the group's own list.
 		const parts = document.getElementById("organ-group-pancreas")!;
 		expect(parts).toHaveClass("vp-organs__children");
 		expect(within(parts).getByRole("checkbox", { name: "pancreas head" })).toBeInTheDocument();
 	});
+
 });
 
