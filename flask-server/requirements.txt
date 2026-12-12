@@ -43,7 +43,7 @@ scipy>=1.13.0
 setuptools==84.2.1
 SimpleITK>=2.5.7
 SQLAlchemy==2.1.6
-trimesh>=5.1.0
+trimesh>=5.2.2
 typing_extensions>=4.15.0
 tzlocal==5.4.4
 urllib3==2.2.3
