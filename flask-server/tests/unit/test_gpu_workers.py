@@ -1184,3 +1184,30 @@ def test_timed_drain_rechecks_before_reserving(tmp_path, monkeypatch):
     monkeypatch.setattr(gpu_workers, "_score_all", lambda candidates: {worker: 0})
     assert gpu_workers.acquire_host() == worker
     gpu_workers.release_host(worker)
+
+
+def test_health_ignores_paused_processes_and_signals_worker():
+    script = gpu_workers._HEALTH_SCRIPT
+    assert ".gpu_probe_seen" in script  # the worker-side pauser watches this marker
+    assert "T*) continue" in script  # stopped (paused) processes are not foreign jobs
+
+
+def test_acquire_waits_for_research_to_pause_when_configured(monkeypatch):
+    monkeypatch.setenv("GPU_WORKER_HOSTS", "w1")
+    monkeypatch.setenv("GPU_WORKER_YIELD_WAIT_SECONDS", "30")
+    calls = {"n": 0}
+    def score(h):
+        calls["n"] += 1
+        return (0.0, 0.0, 0) if calls["n"] >= 3 else None  # healthy once research is paused
+    monkeypatch.setattr(gpu_workers, "_host_score", score)
+    monkeypatch.setattr(gpu_workers.time, "sleep", lambda s: None)
+    assert gpu_workers.acquire_host() == "w1"
+    assert calls["n"] == 3
+    gpu_workers.release_host("w1")
+
+
+def test_acquire_gives_up_at_once_without_yield_wait(monkeypatch):
+    monkeypatch.setenv("GPU_WORKER_HOSTS", "w1")
+    monkeypatch.setattr(gpu_workers, "_host_score", lambda h: None)
+    monkeypatch.setattr(gpu_workers.time, "sleep", lambda s: (_ for _ in ()).throw(AssertionError("must not wait")))
+    assert gpu_workers.acquire_host() is None
