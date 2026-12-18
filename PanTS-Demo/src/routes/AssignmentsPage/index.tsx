@@ -88,7 +88,7 @@ export default function AssignmentsPage() {
 				<div className={home.heading}>
 					<span className={home.eyebrow}>{showManage || showProjects ? "Manage" : "Annotate"}</span>
 					<h1 id="assignments-title">Assignments</h1>
-					<p>{showManage ? "Hand out cases, follow everyone's progress and choose who annotates." : showProjects ? "Create projects and manage their owners and training permissions." : "The cases handed to you. Open one, annotate it, then mark it done or flag it."}</p>
+					<p>{showManage ? "Hand out cases, follow everyone's progress and choose who annotates." : showProjects ? "Create projects and manage their owners." : "The cases handed to you. Open one, annotate it, then mark it done or flag it."}</p>
 				</div>
 
 				{(isManager || isAdmin) && (

@@ -371,11 +371,6 @@ describe("the admin Projects page", () => {
 				projects = [...projects, made];
 				return reply(made, 201);
 			}
-			if (method === "PATCH") {
-				const id = /\/api\/projects\/([^/]+)$/.exec(u)![1];
-				projects = projects.map((p) => (p.id === id ? { ...p, allow_training: Boolean(body?.allow_training) } : p));
-				return reply(projects.find((p) => p.id === id));
-			}
 			if (method === "GET" && u.endsWith("/members")) return reply({ members });
 			if (method === "GET" && u.includes("/find?email=")) {
 				const email = decodeURIComponent(u.split("email=")[1]);
@@ -457,14 +452,10 @@ describe("the admin Projects page", () => {
 		expect(calls.find((c) => c.method === "DELETE")!.url).toMatch(/\/members\/o1$/);
 	});
 
-	it("turns training on and off for a project, off by default", async () => {
+	it("omits the training section from project cards", async () => {
 		renderPageAsAdmin();
 		const stan = await card("Stanford Lab");
-		const toggle = await stan.findByRole("switch", { name: /Allow training/ });
-		expect(toggle).not.toBeChecked();
-		await userEvent.click(toggle);
-		await waitFor(() => expect(calls.find((c) => c.method === "PATCH")?.body).toEqual({ allow_training: true }));
-		await waitFor(() => expect(stan.getByRole("switch", { name: /Allow training/ })).toBeChecked());
-		expect(await screen.findByText(/may now be used for training/)).toBeInTheDocument();
+		expect(stan.queryByText("Allow training")).not.toBeInTheDocument();
+		expect(stan.queryByRole("switch")).not.toBeInTheDocument();
 	});
 });

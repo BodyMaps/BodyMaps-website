@@ -19,8 +19,6 @@ export const fetchProjects = () => call<{ projects: ProjectSummary[] }>("/projec
 
 export const createProject = (name: string) => call<ProjectSummary>("/projects", { method: "POST", body: JSON.stringify({ name }) });
 
-export const setAllowTraining = (id: string, allowed: boolean) =>
-	call<ProjectSummary>(`/projects/${enc(id)}`, { method: "PATCH", body: JSON.stringify({ allow_training: allowed }) });
 
 export const fetchMembers = (id: string) => call<{ members: ProjectMember[] }>(`/projects/${enc(id)}/members`);
 

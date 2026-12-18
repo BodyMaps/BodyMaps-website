@@ -8,11 +8,10 @@ import {
 	fetchProjects,
 	findByEmail,
 	removeMember,
-	setAllowTraining,
 } from "../../helpers/projects";
 import "../Settings/Settings.css";
 
-// Admin: create a project, name its owners, and say whether its scans may be used for training. An owner then adds their own
+// Admin: create a project and name its owners. An owner then adds their own
 // collaborators and uploads their dataset from the Assignments page. The built-in JHU project is listed but not changed here:
 // its owners are set on the server, and its collaborators are chosen on the Assignments page.
 
@@ -20,7 +19,7 @@ const personLabel = (p: { name: string | null; email: string }) => p.name || p.e
 
 type RunProjectAction = (action: () => Promise<string>) => void;
 
-const ProjectCard: React.FC<{ project: ProjectSummary; onChanged: () => Promise<void>; run: RunProjectAction }> = ({ project, onChanged, run }) => {
+const ProjectCard: React.FC<{ project: ProjectSummary; run: RunProjectAction }> = ({ project, run }) => {
 	const [members, setMembers] = useState<ProjectMember[] | null>(null);
 	const [email, setEmail] = useState("");
 	const [removing, setRemoving] = useState<string | null>(null);
@@ -60,15 +59,6 @@ const ProjectCard: React.FC<{ project: ProjectSummary; onChanged: () => Promise<
 		});
 	};
 
-	const toggleTraining = (allowed: boolean) => {
-		run(async () => {
-			const res = await setAllowTraining(project.id, allowed);
-			if (!res.ok) throw new Error(res.message);
-			await onChanged();
-			return allowed ? `${project.name}'s scans may now be used for training.` : `${project.name}'s scans are no longer used for training.`;
-		});
-	};
-
 	return (
 		<div className="set-group" data-testid="project-card" data-project={project.id}>
 			<h2 className="set-heading">{project.name}</h2>
@@ -105,10 +95,6 @@ const ProjectCard: React.FC<{ project: ProjectSummary; onChanged: () => Promise<
 					<div className="set-row">
 						<span className="set-row-label">Collaborators</span>
 						<span className="set-row-value">{members === null ? "Loading…" : collaborators.length}</span>
-					</div>
-					<div className="set-row">
-						<label className="set-row-label" htmlFor={`training-${project.id}`}>Allow training<span className="set-row-note">Whether this project's scans may be used to train models. Off unless you turn it on.</span></label>
-						<input id={`training-${project.id}`} type="checkbox" role="switch" checked={project.allow_training} onChange={(e) => toggleTraining(e.target.checked)} />
 					</div>
 				</>
 			)}
@@ -178,7 +164,7 @@ export default function ProjectsPanel() {
 				{loadError && <div className="set-row" role="alert"><span className="set-row-label">{loadError}</span><button type="button" className="set-btn" onClick={() => void load()}>Try again</button></div>}
 			</div>
 			{projects === null && !loadError && <p className="set-row-note">Loading…</p>}
-			{projects?.map((p) => <ProjectCard key={p.id} project={p} onChanged={load} run={run} />)}
+			{projects?.map((p) => <ProjectCard key={p.id} project={p} run={run} />)}
 		</section>
 	);
 }
