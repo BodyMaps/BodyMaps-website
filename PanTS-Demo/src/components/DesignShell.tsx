@@ -18,8 +18,9 @@ export default function DesignShell() {
   const { isAuthenticated, user } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
-  // People who can be given cases (collaborators and owners of any project) get an Assignments tab and a one-time notice.
+  // Members can receive cases and notices. Admins can also reach project management from Assignments.
   const canBeAssigned = isAuthenticated && !!user && memberProjects(user).length > 0;
+  const showAssignments = canBeAssigned || (isAuthenticated && user?.roles?.includes("admin"));
   const { assignments: myAssignments } = useMyAssignments(canBeAssigned);
   const pendingCases = pendingTotal(myAssignments);
   const [collapsed, setCollapsed] = useState(() => {
@@ -142,7 +143,7 @@ export default function DesignShell() {
           <NavLink to="/dashboard" title="Dataset"><IconLayoutGrid size={19} /><span className="sidebar-label">Dataset</span></NavLink>
           <NavLink to="/statistics" title="Statistics"><IconChartBar size={19} /><span className="sidebar-label">Statistics</span></NavLink>
           <NavLink to="/team" title="Team"><IconUsers size={19} /><span className="sidebar-label">Team</span></NavLink>
-          {canBeAssigned && (
+          {showAssignments && (
             <NavLink to="/assignments" title="Assignments">
               <IconClipboardCheck size={19} /><span className="sidebar-label">Assignments</span>
               {pendingCases > 0 && <span className="design-nav-badge sidebar-label" aria-label={`${pendingCases} cases pending`}>{pendingCases > 999 ? "999+" : pendingCases}</span>}

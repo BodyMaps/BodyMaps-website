@@ -41,7 +41,6 @@ const PrivacySettings = lazyRoute(() => import("./routes/Settings/PrivacySetting
 // everyone else's bundle.
 const AnalyticsSettings = lazyRoute(() => import("./routes/Settings/AnalyticsSettings"));
 const PeopleSettings = lazyRoute(() => import("./routes/Settings/PeopleSettings"));
-const ProjectsSettings = lazyRoute(() => import("./routes/Settings/ProjectsSettings"));
 const AssignmentsPage = lazyRoute(() => import("./routes/AssignmentsPage"));
 const DiagnosticsSettings = lazyRoute(() => import("./routes/Settings/DiagnosticsSettings"));
 const SignupRedirect = lazyRoute(() => import("./routes/SignupRedirect"));
@@ -214,6 +213,7 @@ function App() {
                   <Route element={<ProtectedRoutes />}>
                     <Route element={<DesignShell />}>
                       <Route path="/assignments" element={<AssignmentsPage />} />
+                      <Route path="/account/projects" element={<Navigate to="/assignments?view=projects" replace />} />
                       <Route path="/account" element={<SettingsPage />}>
                         <Route index element={<ProfileSettings />} />
                         <Route path="plan" element={<PlanSettings />} />
@@ -222,7 +222,6 @@ function App() {
                         <Route path="diagnostics" element={<DiagnosticsSettings />} />
                         <Route path="analytics" element={<AnalyticsSettings />} />
                         <Route path="people" element={<PeopleSettings />} />
-                        <Route path="projects" element={<ProjectsSettings />} />
                         {/* Assignments moved out of Account into their own page; keep old links working. */}
                         <Route path="assignments" element={<Navigate to="/assignments" replace />} />
                       </Route>

@@ -5,8 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AssignmentBar from "../components/viewer/AssignmentBar";
 import { AuthProvider } from "../contexts/authContext";
 import AssignmentsPage from "../routes/AssignmentsPage";
-import ProjectsSettings from "../routes/Settings/ProjectsSettings";
-import { SettingsContext } from "../routes/Settings/context";
 import { type Fake, assignment, makeFake } from "./assignmentsFakeServer";
 
 // A project's own dataset: the Upload dataset window, how the hand-out window counts a project's scans, a project's case in the
@@ -396,26 +394,13 @@ describe("the admin Projects page", () => {
 		}) as unknown as typeof fetch;
 	});
 
-	const notices: string[] = [];
-	const fails: string[] = [];
-	const renderPageAsAdmin = () => {
-		notices.length = 0;
-		fails.length = 0;
-		return render(
-			<AuthProvider>
-				<MemoryRouter>
-					<SettingsContext.Provider value={{
-						busy: false,
-						run: async (fn) => { try { await fn(); } catch (e) { fails.push(e instanceof Error ? e.message : "?"); } },
-						notify: (m) => notices.push(m),
-						fail: (m) => fails.push(m),
-					}}>
-						<ProjectsSettings />
-					</SettingsContext.Provider>
-				</MemoryRouter>
-			</AuthProvider>,
-		);
-	};
+	const renderPageAsAdmin = () => render(
+		<AuthProvider>
+			<MemoryRouter initialEntries={["/assignments"]}>
+				<AssignmentsPage />
+			</MemoryRouter>
+		</AuthProvider>,
+	);
 	const card = async (name: string) => within((await screen.findAllByTestId("project-card")).find((c) => c.textContent?.includes(name))!);
 
 	it("lists every project, and explains the built-in one instead of offering to change it", async () => {
@@ -434,7 +419,7 @@ describe("the admin Projects page", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Create project" }));
 		await waitFor(() => expect(calls.find((c) => c.method === "POST" && /\/api\/projects$/.test(c.url))?.body).toEqual({ name: "MIT Lab" }));
 		expect(await card("MIT Lab")).toBeTruthy();
-		expect(notices.some((n) => n.startsWith("MIT Lab was created"))).toBe(true);
+		expect(await screen.findByText(/MIT Lab was created/)).toBeInTheDocument();
 	});
 
 	it("will not create a project with no name", async () => {
@@ -450,7 +435,7 @@ describe("the admin Projects page", () => {
 		await waitFor(() => expect(calls.some((c) => c.method === "POST" && c.url.endsWith("/members"))).toBe(true));
 		expect(calls.find((c) => c.method === "POST" && c.url.endsWith("/members"))!.body).toEqual({ user_id: "o2", role: "owner" });
 		expect(await stan.findByText("New Owner")).toBeInTheDocument();
-		expect(notices.some((n) => n.includes("is now an owner of Stanford Lab"))).toBe(true);
+		expect(await screen.findByText(/is now an owner of Stanford Lab/)).toBeInTheDocument();
 	});
 
 	it("says when no account has that address, and adds nobody", async () => {
@@ -458,8 +443,7 @@ describe("the admin Projects page", () => {
 		const stan = await card("Stanford Lab");
 		await userEvent.type(await stan.findByLabelText(/Add an owner/), "nobody@nowhere.org");
 		await userEvent.click(stan.getByRole("button", { name: "Add owner" }));
-		await waitFor(() => expect(fails.length).toBe(1));
-		expect(fails[0]).toMatch(/No account has that email address/);
+		expect(await screen.findByText(/No account has that email address/)).toBeInTheDocument();
 		expect(calls.some((c) => c.method === "POST" && c.url.endsWith("/members"))).toBe(false);
 	});
 
@@ -481,6 +465,6 @@ describe("the admin Projects page", () => {
 		await userEvent.click(toggle);
 		await waitFor(() => expect(calls.find((c) => c.method === "PATCH")?.body).toEqual({ allow_training: true }));
 		await waitFor(() => expect(stan.getByRole("switch", { name: /Allow training/ })).toBeChecked());
-		expect(notices.some((n) => n.includes("may now be used for training"))).toBe(true);
+		expect(await screen.findByText(/may now be used for training/)).toBeInTheDocument();
 	});
 });

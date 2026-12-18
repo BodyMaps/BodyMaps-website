@@ -67,11 +67,11 @@ describe("the Assignments tab in the side menu", () => {
 		expect(fake.calls).toEqual([]);
 	});
 
-	it("is not there for an admin who is not an annotator", async () => {
+	it("lets an admin without assignments reach Projects without requesting cases", async () => {
 		as(["admin"]);
 		mount();
-		await screen.findByText("page");
-		expect(screen.queryByRole("link", { name: /Assignments/ })).not.toBeInTheDocument();
+		expect(await screen.findByRole("link", { name: /Assignments/ })).toHaveAttribute("href", "/assignments");
+		expect(fake.calls).toEqual([]);
 	});
 
 	it("is not there when signed out", async () => {

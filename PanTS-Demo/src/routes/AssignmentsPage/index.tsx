@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-import { Link, Navigate } from "react-router-dom";
+import { lazy, Suspense, useMemo, useState } from "react";
+import { Link, Navigate, useSearchParams } from "react-router-dom";
 import AssignmentCaseCard from "../../components/AssignmentCaseCard";
 import { useAuth } from "../../contexts/authContext";
 import { type Assignment, type CaseStatus, dueLabel, dueState, isLibraryAssignment, memberProjects, nextTodo, ownedProjects, rangeLabel, statusOf } from "../../helpers/assignments";
@@ -8,6 +8,8 @@ import { useMyAssignments } from "../../helpers/useMyAssignments";
 import home from "../Homepage/Homepage.module.css";
 import ManagePanel from "./ManagePanel";
 import "./AssignmentsPage.css";
+
+const ProjectsPanel = lazy(() => import("./ProjectsPanel"));
 
 // The annotator's own list of cases, laid out like the Dataset page: a card per case with its state written under it,
 // and filters for pending, complete and flagged cases. Reached from the Assignments tab in the side menu.
@@ -30,10 +32,20 @@ export default function AssignmentsPage() {
 	const owned = useMemo(() => ownedProjects(user), [user]);
 	const isManager = owned.length > 0;
 	const eligible = memberProjects(user).length > 0;
-	const [view, setView] = useState<"manage" | "mine">("manage");
+	const isAdmin = user?.roles?.includes("admin") ?? false;
+	const [params, setParams] = useSearchParams();
+	const requestedView = params.get("view");
+	const showProjects = isAdmin && (requestedView === "projects" || !eligible);
+	const showManage = isManager && !showProjects && requestedView !== "mine";
+	const showMine = eligible && !showManage && !showProjects;
+	const selectView = (view: "manage" | "mine" | "projects") => setParams((previous) => {
+		const next = new URLSearchParams(previous);
+		if (view === "manage") next.delete("view");
+		else next.set("view", view);
+		return next;
+	});
 	const [projectId, setProjectId] = useState<string | null>(null);
 	const project = owned.find((p) => p.id === projectId) ?? owned[0];
-	const showManage = isManager && view === "manage";
 	const { assignments, error, reload } = useMyAssignments(eligible);
 	// Until they choose, show what is left to do: finished cases would otherwise fill the top of the list.
 	const [picked, setPicked] = useState<Filter | null>(null);
@@ -63,7 +75,7 @@ export default function AssignmentsPage() {
 	const visible = rows.slice(0, shown);
 
 	if (!loading && !isAuthenticated) return <Navigate to="/" replace />;
-	if (!loading && !eligible) return <Navigate to="/dashboard" replace />;
+	if (!loading && !eligible && !isAdmin) return <Navigate to="/dashboard" replace />;
 
 	const pick = (value: Filter) => { setPicked(value); setShown(PAGE); };
 	const pickAssignment = (value: string) => { setWhich(value); setShown(PAGE); };
@@ -74,18 +86,27 @@ export default function AssignmentsPage() {
 		<div className={home.page}>
 			<main className={home.main} aria-labelledby="assignments-title" data-testid="assignments-page">
 				<div className={home.heading}>
-					<span className={home.eyebrow}>{showManage ? "Manage" : "Annotate"}</span>
+					<span className={home.eyebrow}>{showManage || showProjects ? "Manage" : "Annotate"}</span>
 					<h1 id="assignments-title">Assignments</h1>
-					<p>{showManage ? "Hand out cases, follow everyone's progress and choose who annotates." : "The cases handed to you. Open one, annotate it, then mark it done or flag it."}</p>
+					<p>{showManage ? "Hand out cases, follow everyone's progress and choose who annotates." : showProjects ? "Create projects and manage their owners and training permissions." : "The cases handed to you. Open one, annotate it, then mark it done or flag it."}</p>
 				</div>
 
-				{isManager && (
+				{(isManager || isAdmin) && (
 					<div className="asg-views" role="group" aria-label="Assignments view">
-						<button type="button" className={`asg-pill ${view === "manage" ? "asg-pill--on" : ""}`} aria-pressed={view === "manage"} onClick={() => setView("manage")}>Manage</button>
-						<button type="button" className={`asg-pill ${view === "mine" ? "asg-pill--on" : ""}`} aria-pressed={view === "mine"} onClick={() => setView("mine")}>
-							My cases{assignments && assignments.length > 0 ? <span className="asg-pill-count">{assignments.reduce((n, a) => n + a.todo, 0)}</span> : null}
-						</button>
+						{isManager && <button type="button" className={`asg-pill ${showManage ? "asg-pill--on" : ""}`} aria-pressed={showManage} onClick={() => selectView("manage")}>Manage</button>}
+						{eligible && (
+							<button type="button" className={`asg-pill ${showMine ? "asg-pill--on" : ""}`} aria-pressed={showMine} onClick={() => selectView("mine")}>
+								My cases{assignments && assignments.length > 0 ? <span className="asg-pill-count">{assignments.reduce((n, a) => n + a.todo, 0)}</span> : null}
+							</button>
+						)}
+						{isAdmin && <button type="button" className={`asg-pill ${showProjects ? "asg-pill--on" : ""}`} aria-pressed={showProjects} onClick={() => selectView("projects")}>Projects</button>}
 					</div>
+				)}
+
+				{showProjects && (
+					<Suspense fallback={<p className="asg-page-note" role="status">Loading projects…</p>}>
+						<ProjectsPanel />
+					</Suspense>
 				)}
 
 				{showManage && owned.length > 1 && (
@@ -98,17 +119,17 @@ export default function AssignmentsPage() {
 				)}
 				{showManage && project && <ManagePanel key={project.id} project={project} />}
 
-				{!showManage && error && <p className={home.error} role="alert">{error} <button type="button" className="asg-link-btn" onClick={reload}>Try again</button></p>}
-				{!showManage && assignments === null && !error && <p className="asg-page-note">Loading…</p>}
+				{showMine && error && <p className={home.error} role="alert">{error} <button type="button" className="asg-link-btn" onClick={reload}>Try again</button></p>}
+				{showMine && assignments === null && !error && <p className="asg-page-note">Loading…</p>}
 
-				{!showManage && assignments !== null && assignments.length === 0 && (
+				{showMine && assignments !== null && assignments.length === 0 && (
 					<div className="asg-empty" data-testid="no-assignments">
 						<h2>Nothing assigned to you yet</h2>
 						<p>When cases are handed to you, they appear here and you will see a notice when you open the website.</p>
 					</div>
 				)}
 
-				{!showManage && assignments !== null && assignments.length > 0 && (
+				{showMine && assignments !== null && assignments.length > 0 && (
 					<>
 						<section className="asg-summary-card" aria-label="Progress">
 							<div className="asg-summary-top">
