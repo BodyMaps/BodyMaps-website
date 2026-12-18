@@ -242,8 +242,24 @@ describe("the manager's view of the page", () => {
 		expect(screen.getByTestId("tiles")).toBeInTheDocument();
 		expect(await screen.findAllByTestId("person-card")).toHaveLength(4); // the three annotators and the manager, who can be given cases too
 		expect(screen.getByRole("button", { name: "Manage" })).toHaveAttribute("aria-pressed", "true");
+		expect(screen.queryByRole("button", { name: "Projects" })).not.toBeInTheDocument();
 		expect(screen.queryByTestId("assignment-case")).not.toBeInTheDocument();
 		expect(screen.queryByRole("dialog")).not.toBeInTheDocument(); // the windows are closed until asked for
+	});
+
+	it("puts Projects beside Manage and My cases for an admin who owns a project", async () => {
+		asManager(["admin", "annotation_manager"]);
+		open();
+		await screen.findByTestId("manage-panel");
+		const views = within(screen.getByRole("group", { name: "Assignments view" }));
+		expect(views.getAllByRole("button").map((button) => button.textContent)).toEqual([
+			"Manage", expect.stringMatching(/^My cases/), "Projects",
+		]);
+		await userEvent.click(views.getByRole("button", { name: "Projects" }));
+		expect(await screen.findByRole("region", { name: "Projects" })).toBeInTheDocument();
+		expect(screen.queryByTestId("manage-panel")).not.toBeInTheDocument();
+		await userEvent.click(views.getByRole("button", { name: "Manage" }));
+		expect(await screen.findByTestId("manage-panel")).toBeInTheDocument();
 	});
 
 	it("switches to the manager's own cases, and back", async () => {

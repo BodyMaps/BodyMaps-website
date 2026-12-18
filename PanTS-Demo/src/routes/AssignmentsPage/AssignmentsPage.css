@@ -43,4 +43,4 @@
 	.asg-primary { width: 100%; text-align: center; }
 }
 
-.asg-views { display: flex; justify-content: center; gap: 8px; margin: -6px 0 24px; }
+.asg-views { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: -6px 0 24px; }
