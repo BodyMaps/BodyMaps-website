@@ -249,9 +249,6 @@ def _min_free_kb() -> int:
 _HEALTH_SCRIPT = (
     # No working GPU -> fail (nnU-Net would silently fall back to CPU).
     "nvidia-smi -L >/dev/null 2>&1 || exit 3; "
-    # Tell the worker a website job is looking for a GPU: a research-side pauser
-    # on the worker watches this file and pauses (SIGSTOP) its own jobs.
-    "touch \"$HOME/.gpu_probe_seen\" 2>/dev/null; "
     "echo \"HOST $(hostname -s)\"; "
     # A paused (stopped, state T) process holds no GPU time: not a foreign job.
     "for p in $(nvidia-smi --query-compute-apps=pid --format=csv,noheader); do "
@@ -363,6 +360,20 @@ def _max_wait_seconds() -> float:
     return _env_float("GPU_WORKER_MAX_WAIT_SECONDS", 300)
 
 
+# A job that is actually waiting for a GPU asks busy workers to pause their own
+# (research) work; a research-side pauser on the worker watches this marker.
+# Health checks never write it, so dry runs and status checks stay read-only.
+_PAUSE_REQUEST = 'touch "$HOME/.gpu_probe_seen"'
+
+
+def _request_pause(candidates) -> None:
+    for h in candidates:
+        try:
+            _run(_ssh_base(h, connect_timeout=5) + [_PAUSE_REQUEST], timeout=15)
+        except Exception:  # noqa: BLE001 -- best effort; the wait loop re-checks health anyway
+            pass
+
+
 def _score_all(candidates) -> dict:
     """Health-check candidates in parallel (a dead host costs at most the SSH
     connect timeout, not one timeout per host). host -> score or None."""
@@ -452,6 +463,7 @@ def acquire_host(exclude=(), cancelled=None) -> str | None:
             holding = [h for h in eligible if h in _busy_hosts]
         if not holding:
             if free and time.monotonic() < yield_deadline:
+                _request_pause(free)  # only a real waiting job asks workers to pause
                 time.sleep(3)  # give the busy workers' pausers time to pause research
                 continue
             return None  # nobody will free up: the caller falls back
