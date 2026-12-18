@@ -72,6 +72,16 @@ describe("useEditedCatalogIds", () => {
 		expect(result.current.revisions[8]).toBe(before[8]);
 	});
 
+	it("tracks edits to imported custom meshes independently of the catalog list", () => {
+		const { result } = renderHook(() => useEditedCatalogIds("7", 30));
+		edit(8);
+		settle();
+		edit(56);
+		settle();
+		expect(result.current.ids).toEqual([8]);
+		expect(result.current.revisions).toEqual({ 8: 1, 56: 1 });
+	});
+
 	it("picks up edits that arrive without an edit event when refreshed", () => {
 		const { result } = renderHook(() => useEditedCatalogIds("7", 30));
 		store.edited.add(11); // a live-room mask patch marks the class but fires no local event

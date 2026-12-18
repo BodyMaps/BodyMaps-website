@@ -206,10 +206,17 @@ function CaseMeshViewer({ caseId, checkState, loading, opacity, crosshairMm, cus
 
   const organs = useMemo(() => manifest?.organs ?? [], [manifest]);
   const liveOrgans = useMemo(() => {
-    const result = new Map(customOrgans.map(organ => [organ.id, organ]));
+    const bakedIds = new Set(organs.map(organ => organ.id));
+    // Imported classes may already have complete meshes in the manifest. Only
+    // extract a new surface if that class was edited or has no usable bake.
+    const result = new Map(
+      customOrgans
+        .filter(({ id }) => !bakedIds.has(id) || (maskRevisions[id] ?? 0) > 0 || meshStates[id] === "failed")
+        .map(organ => [organ.id, organ]),
+    );
     for (const organ of editedOrgans) result.set(organ.id, organ);
     return [...result.values()];
-  }, [customOrgans, editedOrgans]);
+  }, [customOrgans, editedOrgans, organs, maskRevisions, meshStates]);
   const liveOrganIds = useMemo(() => new Set(liveOrgans.map(({ id }) => id)), [liveOrgans]);
   const loadedCount = organs.filter((organ) => meshStates[organ.id] === "loaded").length;
   const failedOrgans = organs.filter((organ) => meshStates[organ.id] === "failed");
@@ -302,7 +309,7 @@ function CaseMeshViewer({ caseId, checkState, loading, opacity, crosshairMm, cus
                     </OrganLoadBoundary>
                   );
                 })}
-                {liveOrgans.map((organ) => (
+                {liveOrgans.filter((organ) => checkState[organ.id]).map((organ) => (
                   <LiveSegmentMesh
                     key={organ.id}
                     segmentIndex={organ.id}

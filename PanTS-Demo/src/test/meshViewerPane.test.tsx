@@ -63,6 +63,28 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe("3D mesh pane", () => {
+  it("uses a saved custom mesh until the custom label is edited", async () => {
+    const customOrgans = [{ id: 3, label: "Imported" }, { id: 7, label: "Drawn" }];
+    const view = render(<SegmentationMeshViewer {...props} customOrgans={customOrgans} />);
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("3 of 3 meshes loaded."));
+    expect(screen.getByTestId("mesh-3")).toBeInTheDocument();
+    expect(screen.queryByTestId("live-3")).not.toBeInTheDocument();
+    expect(screen.getByTestId("live-7")).toBeInTheDocument();
+
+    view.rerender(<SegmentationMeshViewer {...props} customOrgans={customOrgans} maskRevisions={{ 3: 1 }} />);
+    expect(screen.getByTestId("live-3")).toHaveAttribute("data-revision", "1");
+    expect(screen.queryByTestId("mesh-3")).not.toBeInTheDocument();
+  });
+
+  it("defers surface extraction for a hidden custom label", async () => {
+    const customOrgans = [{ id: 7, label: "Drawn" }];
+    const view = render(<SegmentationMeshViewer {...props} customOrgans={customOrgans} checkState={[false, true, true, true]} />);
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("3 of 3 meshes loaded."));
+    expect(screen.queryByTestId("live-7")).not.toBeInTheDocument();
+    view.rerender(<SegmentationMeshViewer {...props} customOrgans={customOrgans} />);
+    expect(screen.getByTestId("live-7")).toBeInTheDocument();
+  });
+
   it("rebuilds edited baked organs from the live labelmap while keeping unedited baked meshes", async () => {
     render(<SegmentationMeshViewer {...props} editedOrgans={[{ id: 2, label: "organ2" }, { id: 7, label: "organ7" }]} maskRevisions={{ 2: 4, 7: 1 }} />);
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("3 of 3 meshes loaded."));

@@ -22,11 +22,12 @@ export function useEditedCatalogIds(caseId: string, catalogSize: number): { ids:
 		clearTimeout(timer.current);
 		timer.current = setTimeout(() => {
 			const { caseId: id, catalogSize: size } = current.current;
-			const ids = [...getEditedSegments()].filter((n) => n > 0 && n <= size).sort((a, b) => a - b);
+			const edited = [...getEditedSegments()].filter((n) => n > 0 && n <= 255);
+			const ids = edited.filter((n) => n <= size).sort((a, b) => a - b);
 			setState((prev) => {
 				const unchanged = prev.caseId === id && ids.length === prev.ids.length && ids.every((value, index) => value === prev.ids[index]);
 				const revisions = prev.caseId === id ? { ...prev.revisions } : {};
-				const touched = segmentIndex != null && ids.includes(segmentIndex) ? [segmentIndex] : ids;
+				const touched = segmentIndex != null && edited.includes(segmentIndex) ? [segmentIndex] : edited;
 				for (const touchedId of touched) revisions[touchedId] = (revisions[touchedId] ?? 0) + 1;
 				return { caseId: id, ids: unchanged ? prev.ids : ids, revisions };
 			});
