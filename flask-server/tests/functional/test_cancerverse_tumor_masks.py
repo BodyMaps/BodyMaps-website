@@ -249,7 +249,8 @@ def test_a_missing_tumor_type_says_so_without_the_exceptions_own_text(env, clien
     assert "secret" not in resp.get_data(as_text=True)
 
 
-def test_pack_canary_preserves_auth_cache_policy_and_retires_old_urls(env, client, monkeypatch):
+@pytest.mark.parametrize("case", [NO_MASK, "PanTS_00000035", "BDMAP_00000019"])
+def test_dataset_pack_preserves_auth_cache_policy_and_retires_old_urls(env, client, monkeypatch, case):
     import gzip
     from pathlib import Path
 
@@ -258,10 +259,23 @@ def test_pack_canary_preserves_auth_cache_policy_and_retires_old_urls(env, clien
     from constants import Constants
     from services.mesh_pack import build_mesh_pack, remove_mesh_pack
 
-    case = NO_MASK
-    mask_dir = env["overlay"] / "mask_only" / case
-    mask_dir.mkdir(exist_ok=True)
-    (mask_dir / "combined_labels.nii.gz").write_bytes(env["mask"].read_bytes())
+    if case.startswith("PanTS_"):
+        overlay = Path(Constants.PANTS_PATH)
+    elif case.startswith("BDMAP_"):
+        overlay = env["base"] / "atlas"
+        monkeypatch.setattr(Constants, "ABDOMENATLAS_OVERLAY_PATH", str(overlay))
+    else:
+        overlay = env["overlay"]
+    mask_dir = overlay / "mask_only" / case
+    mask_dir.mkdir(parents=True)
+    mask = mask_dir / "combined_labels.nii.gz"
+    if case.startswith("PanTS_"):
+        labels = _label_volume()
+        labels[labels == 33] = 14
+        labels[labels == 36] = 1
+        nib.save(nib.Nifti1Image(labels, np.eye(4)), mask)
+    else:
+        mask.write_bytes(env["mask"].read_bytes())
     case_dir = Path(Constants.MESH_PATH) / case
     assert client.get(f"/api/cases/{case}/mesh-manifest").status_code == 200
     pack = build_mesh_pack(case_dir, num_shards=1)
@@ -279,7 +293,8 @@ def test_pack_canary_preserves_auth_cache_policy_and_retires_old_urls(env, clien
     assert protected.get(url).status_code == 401
     monkeypatch.setattr(access_policy.auth, "current_user", lambda: {"id": 1})
 
-    manifest = protected.get(f"/api/cases/{case}/mesh-manifest").get_json()
+    manifest_url = f"/api/cases/{case}/mesh-manifest"
+    manifest = protected.get(manifest_url).get_json()
     assert manifest["meshPack"]["shards"][0]["url"].endswith("/" + filename)
     response = protected.get(url, headers={"Accept-Encoding": "gzip"})
     assert response.status_code == 200
@@ -289,8 +304,25 @@ def test_pack_canary_preserves_auth_cache_policy_and_retires_old_urls(env, clien
     assert gzip.decompress(response.get_data()) == raw
     identity = protected.get(url, headers={"Accept-Encoding": "gzip;q=0"})
     assert identity.get_data() == raw and "Content-Encoding" not in identity.headers
+
+    # A saved mask edit retires the previous shard immediately. A direct pack
+    # request must never run a bake or download a mask to fulfill the stale URL.
+    original_mtime = mask.stat().st_mtime_ns
+    newer_mtime = (case_dir / "manifest.json").stat().st_mtime_ns + 2_000_000_000
+    os.utime(mask, ns=(original_mtime, newer_mtime))
+    with monkeypatch.context() as no_generation:
+        def unexpected_work(*args, **kwargs):
+            pytest.fail("a shard request must not generate meshes or download masks")
+
+        for name in ("bake_case_meshes", "generate_organ_glb_bytes", "_ai_download_case_file"):
+            no_generation.setattr(env["api"], name, unexpected_work)
+        assert protected.get(url).status_code == 404
+    os.utime(mask, ns=(original_mtime, original_mtime))
     monkeypatch.setenv("BODYMAPS_ENABLE_MESH_PACK", "0")
     assert protected.get(url).status_code == 404
+    assert "meshPack" not in protected.get(manifest_url).get_json()
     monkeypatch.setenv("BODYMAPS_ENABLE_MESH_PACK", "1")
     remove_mesh_pack(case_dir)
     assert protected.get(url).status_code == 404
+    assert "meshPack" not in protected.get(manifest_url).get_json()
+    assert protected.get(manifest["organs"][0]["url"]).get_data().startswith(b"glTF")
