@@ -878,7 +878,7 @@ def _mesh_shard_is_current(display_id, manifest_path, mesh_path, expected_bytes)
             return False
         manifest_mtime = os.stat(manifest_path).st_mtime
         if display_id.startswith("PanTS_"):
-            shared = shared_annotations.existing_shared_mask(display_id)
+            shared = shared_annotations.existing_shared_mask(secure_filename(display_id))
             if shared:
                 mask_mtime = os.path.getmtime(shared)
             else:
