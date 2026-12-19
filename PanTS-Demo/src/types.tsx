@@ -167,6 +167,28 @@ export type OrganMeshInfo = {
   faces: number;
 };
 
+export type MeshPackEntry = {
+  id: number;
+  offset: number;
+  length: number;
+};
+
+export type MeshPackShard = {
+  id: string;
+  file: string;
+  url: string;
+  bytes: number;
+  entries: MeshPackEntry[];
+};
+
+export type MeshPackManifest = {
+  version: number;
+  revision: string;
+  totalBytes: number;
+  organCount: number;
+  shards: MeshPackShard[];
+};
+
 export type MeshManifest = {
   caseId: string;
   center: Vec3;
@@ -175,6 +197,7 @@ export type MeshManifest = {
         min: Vec3;
         max: Vec3;
 	};
+  meshPack?: MeshPackManifest;
 };
 
 export type LabelRequest = {

@@ -59,6 +59,7 @@ from services.mesh_generation import (
     safe_filename,
     labelmap_revision,
 )
+from services.mesh_pack import advertised_shard, is_valid_shard_filename, pack_shards_are_fresh
 from services.pants_labelmap import viewer_labelmap_path as _source_viewer_labelmap_path
 from services.request_limits import trusted_client_ip
 from services.mount_health import get_monitor, mount_down_response, requires_dataset_mount
@@ -643,6 +644,7 @@ def _mesh_cache_is_stale(baked_path, mask_digits):
 
 def _manifest_with_request_urls(manifest, pants_id, case_dir=None):
     """Return a manifest whose mesh URLs always use the current browser origin."""
+    resolved_dir = case_dir or os.path.join(Constants.MESH_PATH, pants_id)
     for organ in manifest.get("organs", []):
         filename = organ_glb_filename(organ)
         # Do not derive an absolute URL from Flask's request scheme. Behind a
@@ -657,10 +659,43 @@ def _manifest_with_request_urls(manifest, pants_id, case_dir=None):
         try:
             # st_mtime_ns: second-granularity floats collide when a save +
             # re-bake land within the same wall-clock second.
-            url += f"?v={os.stat(os.path.join(case_dir or os.path.join(Constants.MESH_PATH, pants_id), filename)).st_mtime_ns}"
+            url += f"?v={os.stat(os.path.join(resolved_dir, filename)).st_mtime_ns}"
         except OSError:
             pass
         organ["url"] = url
+
+    # Optional balanced binary shard pack (meshPack v1). Only exposed when enabled
+    # and every shard exists and is at least as fresh as every individual GLB.
+    if (pants_id.startswith("CV_")
+            and os.environ.get("BODYMAPS_ENABLE_MESH_PACK") == "1"
+            and pack_shards_are_fresh(manifest, resolved_dir)):
+        pack = manifest["meshPack"]
+        shards_out = []
+        for shard in pack["shards"]:
+            shard_file = shard["file"]
+            shard_url = f"{_api_prefix_path()}/cases/{pants_id}/render_only/{shard_file}"
+            shards_out.append({
+                "id": shard["id"],
+                "file": shard_file,
+                "url": shard_url,
+                "bytes": shard["bytes"],
+                "entries": [
+                    {"id": e["id"], "offset": e["offset"], "length": e["length"]}
+                    for e in shard["entries"]
+                ],
+            })
+        manifest = {
+            **manifest,
+            "meshPack": {
+                "version": pack["version"],
+                "revision": pack["revision"],
+                "totalBytes": pack["totalBytes"],
+                "organCount": pack["organCount"],
+                "shards": shards_out,
+            },
+        }
+    elif "meshPack" in manifest:
+        manifest = {k: v for k, v in manifest.items() if k != "meshPack"}
     return manifest
 
 
@@ -840,8 +875,9 @@ def get_mesh_file(display_id, filename):
     # apply the same id-guard + secure_filename barrier as the other routes.
     if not _is_safe_id(display_id) or not re.fullmatch(r"(PanTS|CV|BDMAP)_\d{8}", display_id):
         return jsonify({"error": "Invalid id"}), 400
+    is_pack_shard = is_valid_shard_filename(filename)
     stem = filename[:-4] if filename.endswith(".glb") else ""
-    if (
+    if not is_pack_shard and (
         not stem
         or len(filename) > 128
         or not stem.replace("_", "").replace("-", "").isalnum()
@@ -853,13 +889,58 @@ def get_mesh_file(display_id, filename):
     mesh_path = os.path.join(case_dir, secure_filename(filename))
     mask_digits = "".join(ch for ch in str(display_id) if ch.isdigit())
 
+    shared_mask = (None if display_id.startswith("PanTS_")
+                   else shared_annotations.existing_shared_mask(secure_filename(display_id)))
+    shared_newer = bool(shared_mask) and os.path.exists(mesh_path) and os.path.getmtime(mesh_path) < os.path.getmtime(shared_mask)
+
+    if is_pack_shard:
+        # Shards are strictly precomputed; never trigger on-demand meshing here.
+        # A retired revision gets a 404 so its original entry offsets never index a newer pack.
+        if not display_id.startswith("CV_") or os.environ.get("BODYMAPS_ENABLE_MESH_PACK") != "1":
+            return jsonify({"error": "Mesh pack shard unavailable"}), 404
+        manifest_path = os.path.join(case_dir, "manifest.json")
+        manifest = _read_manifest_or_none(manifest_path)
+        shard = advertised_shard(manifest or {}, filename)
+        _, mask = _cancerverse_mask(display_id)
+        try:
+            available = (shard is not None and mask is not None
+                         and os.stat(manifest_path).st_mtime_ns >= os.stat(mask).st_mtime_ns
+                         and os.stat(mesh_path).st_size == shard["bytes"])
+        except OSError:
+            available = False
+        if not available:
+            return jsonify({"error": "Mesh pack shard unavailable"}), 404
+        serve_path = mesh_path
+        content_encoding = None
+        raw_mtime = os.path.getmtime(mesh_path)
+        variants = {}
+        for enc, suffix in (("br", ".br"), ("gzip", ".gz")):
+            if request.accept_encodings.quality(enc) > 0:
+                cand = f"{mesh_path}{suffix}"
+                if os.path.isfile(cand) and os.path.getmtime(cand) >= raw_mtime - 1e-6:
+                    variants[enc] = cand
+        accepted = request.accept_encodings.best_match([*variants, "identity"])
+        if accepted in variants:
+            serve_path = variants[accepted]
+            content_encoding = accepted
+        try:
+            response = send_file(
+                serve_path,
+                mimetype="application/octet-stream",
+                conditional=False,
+            )
+            if content_encoding:
+                response.headers["Content-Encoding"] = content_encoding
+            response.vary.add("Accept-Encoding")
+            return response
+        except Exception as e:
+            log_failure("send mesh shard", e)
+            return jsonify({"error": "Error sending mesh shard"}), 500
+
     # Missing, OR older than a saved labelmap edit (see _mesh_cache_is_stale):
     # regenerate from the current labelmap and refresh the cache. Generation
     # failure is a 500; a failed cache write is NOT (the bytes are in memory —
     # serve them anyway).
-    shared_mask = (None if display_id.startswith("PanTS_")
-                   else shared_annotations.existing_shared_mask(secure_filename(display_id)))
-    shared_newer = bool(shared_mask) and os.path.exists(mesh_path) and os.path.getmtime(mesh_path) < os.path.getmtime(shared_mask)
     if not os.path.exists(mesh_path) or shared_newer or _mesh_cache_is_stale(mesh_path, mask_digits):
         safe_name = secure_filename(filename)
         organ_key = safe_name[:-4] if safe_name.endswith(".glb") else safe_name
@@ -920,6 +1001,8 @@ def get_mesh_file(display_id, filename):
             mimetype="model/gltf-binary",
             conditional=False,
         )
+        if request.args.get("v"):
+            response.headers["Cache-Control"] = "private, max-age=31536000, immutable"
 
     except Exception as e:
         log_failure("send mesh", e)
