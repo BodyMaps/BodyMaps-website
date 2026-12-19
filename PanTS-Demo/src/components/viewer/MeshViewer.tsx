@@ -7,6 +7,7 @@ import { APP_CONSTANTS } from "../../helpers/constants";
 import { cornerstoneLpsMmToThree, type Vec3 } from "../../helpers/utils";
 import type { MeshManifest } from "../../types";
 import { OrganMesh, PackedOrganMesh } from "./OrganMesh";
+import { disposeSceneResources, streamMeshPack } from "../../helpers/viewer/meshPackLoader";
 import { SceneCrosshair3D } from "./SceneCrosshair3D";
 import type { Color } from "@cornerstonejs/core/types";
 import { LiveSegmentMesh } from "./LiveSegmentMesh";
@@ -275,7 +276,6 @@ function CaseMeshViewer({ caseId, checkState, loading, opacity, crosshairMm, cus
     const pendingScenes = new Map<number, Group>();
     let flushTimer: ReturnType<typeof setTimeout> | null = null;
     let firstCommitted = false;
-    let disposeScene: ((scene: Group) => void) | undefined;
 
     const flush = () => {
       if (flushTimer !== null) {
@@ -297,60 +297,54 @@ function CaseMeshViewer({ caseId, checkState, loading, opacity, crosshairMm, cus
       });
     };
 
-    const fallBackToIndividual = (ids: number[]) => {
-      if (controller.signal.aborted || ids.length === 0) return;
-      flush();
-      if (perfRef.current) {
-        perfRef.current.fallbackCount += ids.length;
-        publishMeshPerf(perfRef.current);
-      }
-      setFallbackIds((prev) => {
-        const next = { ...prev };
-        for (const id of ids) next[id] = true;
-        return next;
-      });
-      setMeshStates((prev) => {
-        const next = { ...prev };
-        for (const id of ids) {
-          if (next[id] !== "loaded") next[id] = "queued";
+    void streamMeshPack(pack, {
+      signal: controller.signal,
+      onOrganDecoded: (organId, scene) => {
+        if (controller.signal.aborted) {
+          disposeSceneResources(scene);
+          return;
         }
-        return admitQueuedMeshes(next, organIds.current);
-      });
-    };
-
-    // Keep the additional GLTF loader and decoder off the legacy viewer path.
-    void import("../../helpers/viewer/meshPackLoader").then(({ disposeSceneResources, streamMeshPack }) => {
-      if (controller.signal.aborted) return;
-      disposeScene = disposeSceneResources;
-      return streamMeshPack(pack, {
-        signal: controller.signal,
-        onOrganDecoded: (organId, scene) => {
-          if (controller.signal.aborted) {
-            disposeSceneResources(scene);
-            return;
+        ownedScenes.set(organId, scene);
+        pendingScenes.set(organId, scene);
+        if (perfRef.current && perfRef.current.firstMeshMs === null) {
+          perfRef.current.firstMeshMs = performance.now();
+          publishMeshPerf(perfRef.current);
+        }
+        if (!firstCommitted) {
+          firstCommitted = true;
+          flush();
+        } else if (flushTimer === null) {
+          flushTimer = setTimeout(flush, PACK_COMMIT_BATCH_MS);
+        }
+      },
+      onFallbackOrgans: (ids) => {
+        if (controller.signal.aborted || ids.length === 0) return;
+        flush();
+        if (perfRef.current) {
+          perfRef.current.fallbackCount += ids.length;
+          publishMeshPerf(perfRef.current);
+        }
+        setFallbackIds((prev) => {
+          const next = { ...prev };
+          for (const id of ids) next[id] = true;
+          return next;
+        });
+        setMeshStates((prev) => {
+          const next = { ...prev };
+          for (const id of ids) {
+            if (next[id] !== "loaded") next[id] = "queued";
           }
-          ownedScenes.set(organId, scene);
-          pendingScenes.set(organId, scene);
-          if (perfRef.current && perfRef.current.firstMeshMs === null) {
-            perfRef.current.firstMeshMs = performance.now();
-            publishMeshPerf(perfRef.current);
-          }
-          if (!firstCommitted) {
-            firstCommitted = true;
-            flush();
-          } else if (flushTimer === null) {
-            flushTimer = setTimeout(flush, PACK_COMMIT_BATCH_MS);
-          }
-        },
-        onFallbackOrgans: fallBackToIndividual,
-      });
-    }).catch(() => fallBackToIndividual(organIds.current.filter(id => !ownedScenes.has(id))))
-      .finally(flush);
+          return admitQueuedMeshes(next, organIds.current);
+        });
+      },
+    }).finally(() => {
+      flush();
+    });
 
     return () => {
       controller.abort();
       if (flushTimer !== null) clearTimeout(flushTimer);
-      for (const scene of ownedScenes.values()) disposeScene?.(scene);
+      for (const scene of ownedScenes.values()) disposeSceneResources(scene);
       ownedScenes.clear();
       pendingScenes.clear();
     };
