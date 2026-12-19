@@ -666,8 +666,7 @@ def _manifest_with_request_urls(manifest, pants_id, case_dir=None):
 
     # Optional balanced binary shard pack (meshPack v1). Only exposed when enabled
     # and every shard exists and is at least as fresh as every individual GLB.
-    if (pants_id.startswith("CV_")
-            and os.environ.get("BODYMAPS_ENABLE_MESH_PACK") == "1"
+    if (os.environ.get("BODYMAPS_ENABLE_MESH_PACK") == "1"
             and pack_shards_are_fresh(manifest, resolved_dir)):
         pack = manifest["meshPack"]
         shards_out = []
@@ -820,6 +819,8 @@ def get_mesh_manifest(case_id):
         # is valid; only the ids/names are wrong. Repair the manifest in place
         # without needing the dataset mount or rebaking every mesh.
         manifest = relabel_legacy_manifest(manifest)
+        # A pack built against the raw IDs cannot be reused after remapping.
+        manifest.pop("meshPack", None)
         try:
             with atomic_destination(manifest_path) as tmp_path:
                 with open(tmp_path, "w", encoding="utf-8") as handle:
@@ -869,6 +870,30 @@ def get_mesh_manifest(case_id):
     response.headers["Cache-Control"] = "no-cache"
     return response
 
+def _mesh_shard_is_current(display_id, manifest_path, mesh_path, expected_bytes):
+    """Check the active mask and packed files without loading or downloading a labelmap."""
+    try:
+        shard = os.stat(mesh_path)
+        if shard.st_size != expected_bytes:
+            return False
+        manifest_mtime = os.stat(manifest_path).st_mtime
+        if display_id.startswith("PanTS_"):
+            shared = shared_annotations.existing_shared_mask(secure_filename(display_id))
+            if shared:
+                mask_mtime = os.path.getmtime(shared)
+            else:
+                if mount_down_response():
+                    return False
+                mask_mtime = _mesh_label_mtime_or_none(display_id.removeprefix("PanTS_"))
+            # A mirror-only PanTS case can use its existing baked cache.
+            return mask_mtime is None or min(manifest_mtime, shard.st_mtime) >= mask_mtime
+        _, mask = (_cancerverse_mask(display_id) if display_id.startswith("CV_")
+                   else _abdomenatlas_mask(display_id))
+        return mask is not None and min(manifest_mtime, shard.st_mtime) >= os.path.getmtime(mask)
+    except OSError:
+        return False
+
+
 @api_blueprint.route("/cases/<display_id>/render_only/<filename>")
 def get_mesh_file(display_id, filename):
     # Both segments come straight from the URL and are joined into a path;
@@ -889,26 +914,15 @@ def get_mesh_file(display_id, filename):
     mesh_path = os.path.join(case_dir, secure_filename(filename))
     mask_digits = "".join(ch for ch in str(display_id) if ch.isdigit())
 
-    shared_mask = (None if display_id.startswith("PanTS_")
-                   else shared_annotations.existing_shared_mask(secure_filename(display_id)))
-    shared_newer = bool(shared_mask) and os.path.exists(mesh_path) and os.path.getmtime(mesh_path) < os.path.getmtime(shared_mask)
-
     if is_pack_shard:
         # Shards are strictly precomputed; never trigger on-demand meshing here.
         # A retired revision gets a 404 so its original entry offsets never index a newer pack.
-        if not display_id.startswith("CV_") or os.environ.get("BODYMAPS_ENABLE_MESH_PACK") != "1":
+        if os.environ.get("BODYMAPS_ENABLE_MESH_PACK") != "1":
             return jsonify({"error": "Mesh pack shard unavailable"}), 404
         manifest_path = os.path.join(case_dir, "manifest.json")
         manifest = _read_manifest_or_none(manifest_path)
         shard = advertised_shard(manifest or {}, filename)
-        _, mask = _cancerverse_mask(display_id)
-        try:
-            available = (shard is not None and mask is not None
-                         and os.stat(manifest_path).st_mtime_ns >= os.stat(mask).st_mtime_ns
-                         and os.stat(mesh_path).st_size == shard["bytes"])
-        except OSError:
-            available = False
-        if not available:
+        if shard is None or not _mesh_shard_is_current(display_id, manifest_path, mesh_path, shard["bytes"]):
             return jsonify({"error": "Mesh pack shard unavailable"}), 404
         serve_path = mesh_path
         content_encoding = None
@@ -936,6 +950,10 @@ def get_mesh_file(display_id, filename):
         except Exception as e:
             log_failure("send mesh shard", e)
             return jsonify({"error": "Error sending mesh shard"}), 500
+
+    shared_mask = (None if display_id.startswith("PanTS_")
+                   else shared_annotations.existing_shared_mask(secure_filename(display_id)))
+    shared_newer = bool(shared_mask) and os.path.exists(mesh_path) and os.path.getmtime(mesh_path) < os.path.getmtime(shared_mask)
 
     # Missing, OR older than a saved labelmap edit (see _mesh_cache_is_stale):
     # regenerate from the current labelmap and refresh the cache. Generation
