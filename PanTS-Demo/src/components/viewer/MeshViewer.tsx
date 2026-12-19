@@ -6,7 +6,8 @@ import { Box3, Group, Object3D, Vector3 } from "three";
 import { APP_CONSTANTS } from "../../helpers/constants";
 import { cornerstoneLpsMmToThree, type Vec3 } from "../../helpers/utils";
 import type { MeshManifest } from "../../types";
-import { OrganMesh } from "./OrganMesh";
+import { OrganMesh, PackedOrganMesh } from "./OrganMesh";
+import { disposeSceneResources, streamMeshPack } from "../../helpers/viewer/meshPackLoader";
 import { SceneCrosshair3D } from "./SceneCrosshair3D";
 import type { Color } from "@cornerstonejs/core/types";
 import { LiveSegmentMesh } from "./LiveSegmentMesh";
@@ -17,6 +18,36 @@ import "./MeshViewer.css";
 
 type MeshLoadState = "queued" | "loading" | "loaded" | "failed";
 const MAX_CONCURRENT_MESH_LOADS = 2;
+const PACK_COMMIT_BATCH_MS = 50;
+
+type MeshPerfSnapshot = {
+  caseId: string;
+  mode: "pack" | "legacy";
+  organCount: number;
+  shardCount: number;
+  manifestStartMs: number;
+  manifestReadyMs: number | null;
+  firstMeshMs: number | null;
+  allLoadedMs: number | null;
+  allPaintedMs: number | null;
+  fallbackCount: number;
+};
+
+function isMeshPackDisabledByUrl(): boolean {
+  try {
+    return typeof window !== "undefined" && new URLSearchParams(window.location.search).get("meshPack") === "0";
+  } catch {
+    return false;
+  }
+}
+
+function publishMeshPerf(snapshot: MeshPerfSnapshot): void {
+  try {
+    (window as unknown as { __BODYMAPS_MESH_PERF__?: MeshPerfSnapshot }).__BODYMAPS_MESH_PERF__ = { ...snapshot };
+  } catch {
+    // Ignore in restricted environments.
+  }
+}
 
 function admitQueuedMeshes(states: Record<number, MeshLoadState>, organIds: number[]) {
   const next = { ...states };
@@ -161,11 +192,14 @@ function CaseMeshViewer({ caseId, checkState, loading, opacity, crosshairMm, cus
   const [manifestAttempt, setManifestAttempt] = useState(0);
   const [meshStates, setMeshStates] = useState<Record<number, MeshLoadState>>({});
   const [meshAttempts, setMeshAttempts] = useState<Record<number, number>>({});
+  const [packedScenes, setPackedScenes] = useState<Record<number, Group>>({});
+  const [fallbackIds, setFallbackIds] = useState<Record<number, true>>({});
   const organIds = useRef<number[]>([]);
   const meshGroupRef = useRef<Group | null>(null);
   const paneRef = useRef<HTMLElement | null>(null);
   const focusAfterRetry = useRef(false);
   const [canvasAttempt, setCanvasAttempt] = useState(0);
+  const perfRef = useRef<MeshPerfSnapshot | null>(null);
   useEffect(() => {
     if (manifest && !manifestError && focusAfterRetry.current && paneRef.current) {
       paneRef.current.focus();
@@ -184,16 +218,44 @@ function CaseMeshViewer({ caseId, checkState, loading, opacity, crosshairMm, cus
 
   useEffect(() => {
     let alive = true;
+    const manifestStartMs = performance.now();
     setManifest(null);
     setManifestError(false);
     setMeshStates({});
     setMeshAttempts({});
+    setPackedScenes({});
+    setFallbackIds({});
     organIds.current = [];
+    perfRef.current = {
+      caseId,
+      mode: "legacy",
+      organCount: 0,
+      shardCount: 0,
+      manifestStartMs,
+      manifestReadyMs: null,
+      firstMeshMs: null,
+      allLoadedMs: null,
+      allPaintedMs: null,
+      fallbackCount: 0,
+    };
     fetchMeshManifest(caseId, isSession)
       .then((data) => {
         if (!alive) return;
+        const usePack = Boolean(data.meshPack?.shards?.length) && !isMeshPackDisabledByUrl();
         organIds.current = data.organs.map((organ) => organ.id);
-        setMeshStates(admitQueuedMeshes(Object.fromEntries(organIds.current.map((id) => [id, "queued"])), organIds.current));
+        if (perfRef.current) {
+          perfRef.current.mode = usePack ? "pack" : "legacy";
+          perfRef.current.organCount = data.organs.length;
+          perfRef.current.shardCount = usePack ? (data.meshPack?.shards.length ?? 0) : 0;
+          perfRef.current.manifestReadyMs = performance.now();
+          publishMeshPerf(perfRef.current);
+        }
+        if (usePack) {
+          // Packed shards stream in parallel; all organs start in "loading" until decoded or fallen back.
+          setMeshStates(Object.fromEntries(organIds.current.map((id) => [id, "loading"] as const)));
+        } else {
+          setMeshStates(admitQueuedMeshes(Object.fromEntries(organIds.current.map((id) => [id, "queued"])), organIds.current));
+        }
         setManifest(data);
       })
       .catch((error: unknown) => {
@@ -203,6 +265,90 @@ function CaseMeshViewer({ caseId, checkState, loading, opacity, crosshairMm, cus
       });
     return () => { alive = false; };
   }, [caseId, isSession, manifestAttempt]);
+
+  const useMeshPack = Boolean(manifest?.meshPack?.shards?.length) && !isMeshPackDisabledByUrl();
+
+  useEffect(() => {
+    const pack = manifest?.meshPack;
+    if (!useMeshPack || !pack) return;
+    const controller = new AbortController();
+    const ownedScenes = new Map<number, Group>();
+    const pendingScenes = new Map<number, Group>();
+    let flushTimer: ReturnType<typeof setTimeout> | null = null;
+    let firstCommitted = false;
+
+    const flush = () => {
+      if (flushTimer !== null) {
+        clearTimeout(flushTimer);
+        flushTimer = null;
+      }
+      if (pendingScenes.size === 0 || controller.signal.aborted) return;
+      const batch = [...pendingScenes.entries()];
+      pendingScenes.clear();
+      setPackedScenes((prev) => {
+        const next = { ...prev };
+        for (const [id, scene] of batch) next[id] = scene;
+        return next;
+      });
+      setMeshStates((prev) => {
+        const next = { ...prev };
+        for (const [id] of batch) next[id] = "loaded";
+        return admitQueuedMeshes(next, organIds.current);
+      });
+    };
+
+    void streamMeshPack(pack, {
+      signal: controller.signal,
+      onOrganDecoded: (organId, scene) => {
+        if (controller.signal.aborted) {
+          disposeSceneResources(scene);
+          return;
+        }
+        ownedScenes.set(organId, scene);
+        pendingScenes.set(organId, scene);
+        if (perfRef.current && perfRef.current.firstMeshMs === null) {
+          perfRef.current.firstMeshMs = performance.now();
+          publishMeshPerf(perfRef.current);
+        }
+        if (!firstCommitted) {
+          firstCommitted = true;
+          flush();
+        } else if (flushTimer === null) {
+          flushTimer = setTimeout(flush, PACK_COMMIT_BATCH_MS);
+        }
+      },
+      onFallbackOrgans: (ids) => {
+        if (controller.signal.aborted || ids.length === 0) return;
+        flush();
+        if (perfRef.current) {
+          perfRef.current.fallbackCount += ids.length;
+          publishMeshPerf(perfRef.current);
+        }
+        setFallbackIds((prev) => {
+          const next = { ...prev };
+          for (const id of ids) next[id] = true;
+          return next;
+        });
+        setMeshStates((prev) => {
+          const next = { ...prev };
+          for (const id of ids) {
+            if (next[id] !== "loaded") next[id] = "queued";
+          }
+          return admitQueuedMeshes(next, organIds.current);
+        });
+      },
+    }).finally(() => {
+      flush();
+    });
+
+    return () => {
+      controller.abort();
+      if (flushTimer !== null) clearTimeout(flushTimer);
+      for (const scene of ownedScenes.values()) disposeSceneResources(scene);
+      ownedScenes.clear();
+      pendingScenes.clear();
+    };
+  }, [manifest, useMeshPack]);
 
   const organs = useMemo(() => manifest?.organs ?? [], [manifest]);
   const liveOrgans = useMemo(() => {
@@ -222,6 +368,27 @@ function CaseMeshViewer({ caseId, checkState, loading, opacity, crosshairMm, cus
   const failedOrgans = organs.filter((organ) => meshStates[organ.id] === "failed");
   const loadingCount = organs.filter((organ) => meshStates[organ.id] === "loading").length;
   const queuedCount = organs.filter((organ) => meshStates[organ.id] === "queued").length;
+
+  useEffect(() => {
+    const perf = perfRef.current;
+    if (!perf || organs.length === 0) return;
+    if (loadedCount > 0 && perf.firstMeshMs === null) {
+      perf.firstMeshMs = performance.now();
+      publishMeshPerf(perf);
+    }
+    if (loadedCount === organs.length && perf.allLoadedMs === null) {
+      perf.allLoadedMs = performance.now();
+      publishMeshPerf(perf);
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          if (perfRef.current && perfRef.current.allPaintedMs === null) {
+            perfRef.current.allPaintedMs = performance.now();
+            publishMeshPerf(perfRef.current);
+          }
+        });
+      });
+    }
+  }, [loadedCount, organs.length]);
   const fitSignature = `${loadedCount}:${organs.map((organ) => `${organ.id}-${!!checkState[organ.id]}`).join(",")}:${customOrgans.map((organ) => `${organ.id}-${!!checkState[organ.id]}`).join(",")}`;
   const onLoaded = useCallback((id: number) => {
     setMeshStates((states) => states[id] !== "loading" ? states
@@ -288,13 +455,28 @@ function CaseMeshViewer({ caseId, checkState, loading, opacity, crosshairMm, cus
               {fitVisible && <RefitToVisibleOrgans groupRef={meshGroupRef} signature={fitSignature} />}
               <group ref={meshGroupRef}>
                 {organs.map((organ) => {
-                  // Admit only two network loads at a time. Completed meshes
-                  // stay mounted, and retries wait without displacing active loads.
-                  if (meshStates[organ.id] === "queued") return null;
                   // Once a catalog organ is edited, use a surface extracted
                   // from the current labelmap after edits settle. Until then,
                   // retain the pre-baked mesh for fast initial loading.
                   if (liveOrganIds.has(organ.id) && (meshStates[organ.id] === "loaded" || meshStates[organ.id] === "failed")) return null;
+                  const packedScene = packedScenes[organ.id];
+                  if (packedScene) {
+                    return (
+                      <PackedOrganMesh
+                        key={`packed:${organ.id}`}
+                        organ={organ}
+                        scene={packedScene}
+                        visible={!!checkState[organ.id]}
+                        opacity={opacity / 100}
+                        color={labelColorMap[organ.id]}
+                      />
+                    );
+                  }
+                  // In pack mode, only mount individual useGLTF for organs whose shard fell back.
+                  if (useMeshPack && !fallbackIds[organ.id]) return null;
+                  // Admit only two individual network loads at a time. Completed meshes
+                  // stay mounted, and retries wait without displacing active loads.
+                  if (meshStates[organ.id] === "queued") return null;
                   return (
                     <OrganLoadBoundary key={`${organ.id}:${meshAttempts[organ.id] ?? 0}`} id={organ.id} onFailed={onFailed}>
                       <Suspense fallback={null}>

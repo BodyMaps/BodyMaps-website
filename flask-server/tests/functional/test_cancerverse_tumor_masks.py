@@ -247,3 +247,50 @@ def test_a_missing_tumor_type_says_so_without_the_exceptions_own_text(env, clien
     assert resp.status_code == 404
     assert resp.get_json() == {"error": "This scan has no such tumor type"}
     assert "secret" not in resp.get_data(as_text=True)
+
+
+def test_pack_canary_preserves_auth_cache_policy_and_retires_old_urls(env, client, monkeypatch):
+    import gzip
+    from pathlib import Path
+
+    from flask import Flask
+    from api import access_policy
+    from constants import Constants
+    from services.mesh_pack import build_mesh_pack, remove_mesh_pack
+
+    case = NO_MASK
+    mask_dir = env["overlay"] / "mask_only" / case
+    mask_dir.mkdir(exist_ok=True)
+    (mask_dir / "combined_labels.nii.gz").write_bytes(env["mask"].read_bytes())
+    case_dir = Path(Constants.MESH_PATH) / case
+    assert client.get(f"/api/cases/{case}/mesh-manifest").status_code == 200
+    pack = build_mesh_pack(case_dir, num_shards=1)
+    filename = pack["shards"][0]["file"]
+    url = f"/api/cases/{case}/render_only/{filename}"
+    raw = (case_dir / filename).read_bytes()
+    (case_dir / (filename + ".gz")).write_bytes(gzip.compress(raw))
+
+    app = Flask(__name__)
+    app.register_blueprint(env["api"].api_blueprint, url_prefix="/api")
+    access_policy.install_access_policy(app)
+    protected = app.test_client()
+    monkeypatch.setattr(access_policy.auth, "current_user", lambda: None)
+    monkeypatch.setenv("BODYMAPS_ENABLE_MESH_PACK", "1")
+    assert protected.get(url).status_code == 401
+    monkeypatch.setattr(access_policy.auth, "current_user", lambda: {"id": 1})
+
+    manifest = protected.get(f"/api/cases/{case}/mesh-manifest").get_json()
+    assert manifest["meshPack"]["shards"][0]["url"].endswith("/" + filename)
+    response = protected.get(url, headers={"Accept-Encoding": "gzip"})
+    assert response.status_code == 200
+    assert response.headers["Content-Encoding"] == "gzip"
+    assert "Cookie" in response.vary and "Accept-Encoding" in response.vary
+    assert "no-store" in response.headers["Cache-Control"]
+    assert gzip.decompress(response.get_data()) == raw
+    identity = protected.get(url, headers={"Accept-Encoding": "gzip;q=0"})
+    assert identity.get_data() == raw and "Content-Encoding" not in identity.headers
+    monkeypatch.setenv("BODYMAPS_ENABLE_MESH_PACK", "0")
+    assert protected.get(url).status_code == 404
+    monkeypatch.setenv("BODYMAPS_ENABLE_MESH_PACK", "1")
+    remove_mesh_pack(case_dir)
+    assert protected.get(url).status_code == 404
