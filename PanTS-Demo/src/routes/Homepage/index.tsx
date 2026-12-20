@@ -111,10 +111,10 @@ export default function Homepage() {
           )}
           {!dash.showSaved && dash.error && (
             <p className={styles.error} role="alert">
-              {dash.error.message}
-              {dash.error.retry && (
+              {dash.error}
+              {dash.retrySearch && (
                 <button type="button" className={styles.retry} onClick={() => {
-                  dash.error?.retry?.();
+                  dash.retrySearch?.();
                   focusResults();
                 }}>Retry</button>
               )}
