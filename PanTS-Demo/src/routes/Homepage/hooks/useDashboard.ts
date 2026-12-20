@@ -87,7 +87,10 @@ export function useDashboard() {
   // Cards the pending request will bring (featured strip, a full page, or the
   // short last page), so the skeleton grid is as tall as what replaces it.
   const [skeletonCount, setSkeletonCount] = useState(initialList ? PER_PAGE : CARD_COUNT);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{
+    message: string;
+    retry?: () => void;
+  } | null>(null);
   // What was typed or pasted in the search box: a case number or an id copied
   // from a card. Empty means Search applies the filters.
   const [searchId, setSearchId] = useState("");
@@ -230,6 +233,7 @@ export function useDashboard() {
     }
     setSkeletonCount(CARD_COUNT);
     setLoading(true);
+    setPreviewIds([]);
     setPreviewMetadata({});
     try {
       const items = await fetchCurated();
@@ -238,7 +242,7 @@ export function useDashboard() {
     } catch (e) {
       if (reqId !== requestSeq.current) return;
       console.error(e);
-      setError("The library could not be loaded. Try Browse all or Shuffle cases again.");
+      setError({ message: "The library could not be loaded. Try Browse all or Shuffle cases again." });
       setLoading(false);
     }
   };
@@ -259,6 +263,7 @@ export function useDashboard() {
     setError(null);
     setSkeletonCount(expected);
     setLoading(true);
+    setPreviewIds([]);
     setPreviewMetadata({});
     try {
       const params = buildSearchParams(f, { sortBy: "best", perPage: PER_PAGE });
@@ -278,7 +283,14 @@ export function useDashboard() {
     } catch (e) {
       if (reqId !== requestSeq.current) return;
       console.error(e);
-      setError("The search could not be completed. Please try again.");
+      // The previous page and total no longer describe the requested URL.
+      shownListRef.current = null;
+      setResultCount(null);
+      setPageInput("");
+      setError({
+        message: "The search could not be completed.",
+        retry: () => runSearch(f, p, expected),
+      });
       setLoading(false);
     }
   };
@@ -481,6 +493,7 @@ export function useDashboard() {
     setError(null);
     setSkeletonCount(CARD_COUNT);
     setLoading(true);
+    setPreviewIds([]);
     setPreviewMetadata({});
     setResultCount(null);
     shownListRef.current = null;
@@ -522,7 +535,7 @@ export function useDashboard() {
     } catch (e) {
       if (reqId !== requestSeq.current) return;
       console.error(e);
-      setError("Cases could not be shuffled. Please try again.");
+      setError({ message: "Cases could not be shuffled. Please try again." });
       setLoading(false);
     }
   };

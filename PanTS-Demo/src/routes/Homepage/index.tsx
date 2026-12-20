@@ -86,7 +86,7 @@ export default function Homepage() {
             {dash.savedCases.length} saved {dash.savedCases.length === 1 ? "case" : "cases"}
           </p>
         )}
-        {!dash.showSaved && dash.resultCount === null && (
+        {!dash.showSaved && !dash.error && dash.resultCount === null && (
           <p className={styles.collectionLabel}>Explore the library</p>
         )}
         {!dash.showSaved && dash.resultCount !== null && (
@@ -109,7 +109,17 @@ export default function Homepage() {
               Go to compare bar
             </button>
           )}
-          {!dash.showSaved && dash.error && <p className={styles.error} role="alert">{dash.error}</p>}
+          {!dash.showSaved && dash.error && (
+            <p className={styles.error} role="alert">
+              {dash.error.message}
+              {dash.error.retry && (
+                <button type="button" className={styles.retry} onClick={() => {
+                  dash.error?.retry?.();
+                  focusResults();
+                }}>Retry</button>
+              )}
+            </p>
+          )}
 
           <CaseGrid
             showSaved={dash.showSaved}
