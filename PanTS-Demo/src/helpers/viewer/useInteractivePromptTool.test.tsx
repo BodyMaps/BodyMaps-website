@@ -42,6 +42,7 @@ describe("interactive prompt resource changes", () => {
 		const first = deferred<number>();
 		promptApi.submitInteractiveSegmentPrompt.mockReturnValue(first.promise);
 		const { result, unmount } = renderHook(() => useInteractivePromptTool({
+			review: async () => true,
 			enabled: true, mode: "point", apiBase: "http://api.test", caseId: "case-a",
 			activeSegmentIndex: 12, res: "full",
 		}));
@@ -64,6 +65,7 @@ describe("interactive prompt resource changes", () => {
 		promptApi.submitInteractiveSegmentPrompt.mockReturnValue(first.promise);
 		const { result, rerender } = renderHook(
 			(props: { caseId: string; res: "low" | "full" }) => useInteractivePromptTool({
+			review: async () => true,
 				enabled: true,
 				mode: "point",
 				apiBase: "http://api.test",
@@ -99,6 +101,7 @@ describe("interactive prompt resource changes", () => {
 		promptApi.submitInteractiveSegmentPrompt.mockReturnValue(first.promise);
 		const { result, rerender } = renderHook(
 			(props: { res: "low" | "full" }) => useInteractivePromptTool({
+			review: async () => true,
 				enabled: true,
 				mode: "point",
 				apiBase: "http://api.test",
@@ -121,6 +124,7 @@ describe("interactive prompt resource changes", () => {
 		const first = deferred<number>();
 		promptApi.submitInteractiveSegmentPrompt.mockReturnValue(first.promise);
 		const { result } = renderHook(() => useInteractivePromptTool({
+			review: async () => true,
 			enabled: true,
 			mode: "point",
 			apiBase: "http://api.test",
@@ -147,6 +151,7 @@ describe("interactive prompt resource changes", () => {
 			.mockResolvedValueOnce(2);
 		const { result, rerender } = renderHook(
 			(props: { activeSegmentIndex: number }) => useInteractivePromptTool({
+			review: async () => true,
 				enabled: true,
 				mode: "point",
 				apiBase: "http://api.test",
@@ -171,6 +176,7 @@ describe("interactive prompt resource changes", () => {
 		const pending = deferred<number>();
 		promptApi.submitInteractiveSegmentPrompt.mockReturnValue(pending.promise);
 		const { result, unmount } = renderHook(() => useInteractivePromptTool({
+			review: async () => true,
 			enabled: true, mode: "point", apiBase: "http://api.test", caseId: "case-a",
 			activeSegmentIndex: 12, res: "full",
 		}));
@@ -189,6 +195,7 @@ describe("interactive prompt resource changes", () => {
 	it("releases the old model session when the case changes", async () => {
 		const { rerender } = renderHook(
 			(props: { caseId: string }) => useInteractivePromptTool({
+			review: async () => true,
 				enabled: true, mode: "point", apiBase: "http://api.test", caseId: props.caseId,
 				activeSegmentIndex: 12, res: "low",
 			}),
@@ -206,6 +213,7 @@ describe("interactive prompt resource changes", () => {
 	it("releases the model session when the page is closed, and only once when it unmounts afterwards", async () => {
 		promptApi.releaseInteractivePromptSession.mockClear();
 		const { unmount } = renderHook(() => useInteractivePromptTool({
+			review: async () => true,
 			enabled: true, mode: "point", apiBase: "http://api.test", caseId: "case-a",
 			activeSegmentIndex: 12, res: "full",
 		}));
@@ -228,6 +236,7 @@ describe("interactive prompt resource changes", () => {
 			changed: 8, modelFallback: true, sessionActive: false,
 		});
 		const { result } = renderHook(() => useInteractivePromptTool({
+			review: async () => true,
 			enabled: true, mode: "point", apiBase: "http://api.test", caseId: "case-a",
 			activeSegmentIndex: 12, res: "full",
 		}));
@@ -248,6 +257,7 @@ describe("interactive prompt resource changes", () => {
 		});
 		const onLog = vi.fn();
 		const { result } = renderHook(() => useInteractivePromptTool({
+			review: async () => true,
 			enabled: true, mode: "point", apiBase: "http://api.test", caseId: "case-a",
 			activeSegmentIndex: 12, res: "full", onLog,
 		}));
@@ -267,6 +277,7 @@ describe("interactive prompt resource changes", () => {
 			.mockRejectedValueOnce(new promptApi.PromptSessionLostError("session expired"))
 			.mockResolvedValueOnce({ changed: 3, modelFallback: false, sessionActive: true });
 		const { result } = renderHook(() => useInteractivePromptTool({
+			review: async () => true,
 			enabled: true, mode: "point", apiBase: "http://api.test", caseId: "case-a",
 			activeSegmentIndex: 12, res: "full",
 		}));

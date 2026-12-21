@@ -87,7 +87,7 @@ interface AnnotationToolbarProps {
 	aiNegative?: boolean;
 	onAiNegativeChange?: (v: boolean) => void;
 	/** Refines the selected structure's current mask with nnInteractive. */
-	onRefineWithModel?: (signal: AbortSignal) => Promise<number>;
+	onRefineWithModel?: (signal: AbortSignal, onReview: () => void) => Promise<number>;
 
 	/** An AI prompt run is in flight. Keeps the run's Stop control live while
 	 *  every other ribbon control is disabled. */
