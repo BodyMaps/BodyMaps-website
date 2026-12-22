@@ -1,7 +1,6 @@
+import { INTERACTIVE_TIMEOUT_MS } from "../../helpers/viewer/interactiveTimeout";
 import { useEffect, useRef, useState } from "react";
 import { ActionButton, MenuDivider } from "../viewer/FlyoutPrimitives";
-
-const REFINE_TIMEOUT_MS = 60_000;
 
 interface Props {
 	classLabel: string;
@@ -89,7 +88,7 @@ export default function RefineFlyout({ classLabel, refine, onApplied }: Props) {
 		const deadline = window.setTimeout(() => {
 			active.stopped = "timeout";
 			active.controller.abort();
-		}, REFINE_TIMEOUT_MS);
+		}, INTERACTIVE_TIMEOUT_MS);
 		try {
 			const changedVoxels = await refine(active.controller.signal);
 			if (!mounted.current) return;
@@ -104,7 +103,7 @@ export default function RefineFlyout({ classLabel, refine, onApplied }: Props) {
 		} catch (e) {
 			if (!mounted.current) return;
 			setRunning(false);
-			if (active.stopped === "timeout") setError(`The model took longer than ${REFINE_TIMEOUT_MS / 60000} minutes, so refining was stopped and nothing was changed. Try again in a moment.`);
+			if (active.stopped === "timeout") setError(`The model took longer than ${INTERACTIVE_TIMEOUT_MS / 60000} minutes, so refining was stopped and nothing was changed. Try again in a moment.`);
 			else if (active.stopped !== "cancel") setError(refineErrorMessage(e));
 		} finally {
 			window.clearTimeout(deadline);

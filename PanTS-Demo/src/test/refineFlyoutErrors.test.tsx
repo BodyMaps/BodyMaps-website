@@ -4,7 +4,7 @@
  * "Server error (5xx)...", and neither used to match the flyout's known messages, so
  * every one of them read as a generic "Refining failed" with no hint to wait.
  */
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import RefineFlyout from "../components/segmentation/RefineFlyout";
 
@@ -47,5 +47,36 @@ describe("RefineFlyout failure messages", () => {
 
 	it("still falls back to the generic message for anything else", async () => {
 		expect(await failWith(new Error("Some unexpected failure"))).toBe("Refining failed. Try again.");
+	});
+});
+
+describe("Refine with model deadline", () => {
+	it.each(["cancel", "timeout"])("allows slow inference and handles %s", async outcome => {
+		vi.useFakeTimers();
+		try {
+			const refine = vi.fn((signal: AbortSignal) =>
+				new Promise<number>((_, reject) => {
+					signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+				}),
+			);
+			render(<RefineFlyout classLabel="Liver" refine={refine} />);
+			fireEvent.click(screen.getByRole("button", { name: "Refine Liver" }));
+			const [signal] = refine.mock.calls[0];
+			await act(() => vi.advanceTimersByTimeAsync(359_999));
+			expect(signal.aborted).toBe(false);
+			if (outcome === "cancel") {
+				await act(async () => {
+					fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+				});
+				expect(signal.aborted).toBe(true);
+				expect(screen.queryByRole("alert")).toBeNull();
+			} else {
+				await act(() => vi.advanceTimersByTimeAsync(1));
+				expect(signal.aborted).toBe(true);
+				expect(screen.getByRole("alert")).toHaveTextContent("6 minutes");
+			}
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });
