@@ -5535,7 +5535,7 @@ const aiAvailableOrgans = useMemo(() => {
 								</button>
 								</div>
 								{threeDMode === "mesh" && isFocusViewAsked() && !(sessionId && !pantsCase) && (
-									<div className="vp-3dbar__presets" role="group" aria-label="Mesh view">
+									<div className="vp-3dbar__presets vp-3dbar__presets--row" role="group" aria-label="Mesh view">
 										{FOCUS_VIEWS.map(({ key, label }) => (
 											<button
 												key={key}
