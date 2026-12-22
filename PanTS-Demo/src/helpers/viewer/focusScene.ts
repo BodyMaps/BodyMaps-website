@@ -1,11 +1,6 @@
-/** The three.js side of the focus 3D view: materials, smoothing, the see-through window and rendering. */
-import { N8AOPass } from "n8ao";
+/** The three.js side of the focus 3D view. Materials, lights and background match the standard mesh viewer. */
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
-import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
-import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
-import { SMAAPass } from "three/examples/jsm/postprocessing/SMAAPass.js";
 import { mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { acceleratedRaycast } from "three-mesh-bvh";
 import type { OrganMeshInfo } from "../../types";
@@ -17,10 +12,10 @@ export type Part = {
 	id: number;
 	name: string;
 	system: SystemKey;
-	mesh: THREE.Mesh<THREE.BufferGeometry, THREE.Material>;
-	solid: THREE.MeshPhysicalMaterial; // the target itself: never opened
-	open: THREE.MeshPhysicalMaterial; // the same look, but opens in front of the target
-	glass: THREE.ShaderMaterial;
+	color: string;
+	mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+	solid: THREE.MeshStandardMaterial;
+	faint: THREE.MeshStandardMaterial;
 	center: THREE.Vector3;
 };
 
@@ -28,7 +23,7 @@ export type SceneState = {
 	modes: Record<SystemKey, DrawMode>;
 	targetId: number | null;
 	focusedId: number | null;
-	window: boolean;
+	crosshair: [number, number, number] | null;
 	spread: number;
 	opacity: number;
 	hidden: (id: number) => boolean;
@@ -55,103 +50,66 @@ function plainGeometry(source: THREE.Group): THREE.BufferGeometry | null {
 }
 
 export function createFocusScene(host: HTMLElement) {
-	const renderer = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: true });
-	renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
-	renderer.toneMapping = THREE.ACESFilmicToneMapping;
+	const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+	renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+	renderer.toneMapping = THREE.ACESFilmicToneMapping; // what the standard viewer's canvas uses
 	renderer.domElement.setAttribute("data-bodymaps-3d", "1");
 	host.append(renderer.domElement);
 
 	const scene = new THREE.Scene();
-	scene.background = new THREE.Color("#0d1118");
-	const pmrem = new THREE.PMREMGenerator(renderer);
-	const environment = pmrem.fromScene(new RoomEnvironment(), 0.04);
-	scene.environment = environment.texture;
-	scene.environmentIntensity = 0.55;
-	const sun = new THREE.DirectionalLight("#fff2e0", 2.2);
-	sun.position.set(-1, 1, -1.4);
-	const back = new THREE.DirectionalLight("#7fa8ff", 1.6);
-	back.position.set(1, 0.3, 1);
-	scene.add(sun, back);
+	scene.background = new THREE.Color("#050505");
+	const sun = new THREE.DirectionalLight("#ffffff", 1.2);
+	sun.position.set(300, 500, 300);
+	scene.add(new THREE.AmbientLight("#ffffff", 0.7), sun);
 
-	const camera = new THREE.PerspectiveCamera(32, 1, 1, 8000);
+	const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 5000);
 	const controls = new OrbitControls(camera, renderer.domElement);
-	controls.enableDamping = true;
 
-	const composer = new EffectComposer(renderer);
-	// Soft shadow where parts meet, which shows what is in front of what.
-	const occlusion = new N8AOPass(scene, camera, 1, 1);
-	Object.assign(occlusion.configuration, { aoRadius: 22, distanceFalloff: 1, intensity: 3.2, gammaCorrection: false, halfRes: true });
-	const output = new OutputPass();
-	const antialias = new SMAAPass();
-	composer.addPass(occlusion);
-	composer.addPass(output);
-	composer.addPass(antialias);
-
-	// The see-through window: inside a circle round the target, tissue in front of it keeps only its outline.
-	const win = { uCentre: { value: new THREE.Vector2() }, uRadius: { value: 0 }, uDepth: { value: 0 } };
-	const glassStrength = { value: 0.26 };
-
-	const glassMaterial = (color: THREE.Color) =>
-		new THREE.ShaderMaterial({
-			transparent: true,
-			depthWrite: false,
-			uniforms: { color: { value: color }, strength: glassStrength },
-			vertexShader: `varying vec3 n; varying vec3 v;
-				void main() { vec4 p = modelViewMatrix * vec4(position, 1.0); n = normalize(normalMatrix * normal); v = -p.xyz; gl_Position = projectionMatrix * p; }`,
-			fragmentShader: `uniform vec3 color; uniform float strength; varying vec3 n; varying vec3 v;
-				void main() { float edge = pow(1.0 - abs(dot(normalize(n), normalize(v))), 3.2);
-					gl_FragColor = vec4(color * (0.55 + 0.7 * edge), (0.02 + 0.75 * edge) * strength); }`,
-		});
-
-	const windowed = (material: THREE.MeshPhysicalMaterial) => {
-		material.onBeforeCompile = (shader) => {
-			Object.assign(shader.uniforms, win);
-			shader.fragmentShader =
-				"uniform vec2 uCentre; uniform float uRadius; uniform float uDepth;\n" +
-				shader.fragmentShader.replace(
-					"#include <normal_fragment_maps>",
-					`#include <normal_fragment_maps>
-					if (uRadius > 0.0 && vViewPosition.z < uDepth) {
-						float inside = 1.0 - smoothstep(uRadius * 0.82, uRadius, length(gl_FragCoord.xy - uCentre));
-						float edge = 1.0 - abs(dot(normalize(normal), normalize(vViewPosition)));
-						float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-						if (noise < inside && edge < 0.86) discard;
-					}`,
-				);
-		};
-		material.customProgramCacheKey = () => "focus-window";
-		return material;
-	};
+	// The same white crosshair as the standard viewer: three lines through the point shown in the slices.
+	const cross = new THREE.LineSegments(
+		new THREE.BufferGeometry().setAttribute("position", new THREE.BufferAttribute(new Float32Array(18), 3)),
+		new THREE.LineBasicMaterial({ color: "white", depthTest: false, depthWrite: false, transparent: true }),
+	);
+	cross.renderOrder = 999;
+	cross.frustumCulled = false;
+	cross.visible = false;
+	scene.add(cross);
 
 	const parts = new Map<number, Part>();
 	const middle = new THREE.Vector3();
-	let state: SceneState | null = null;
 	let dirty = true;
 	let framed = false;
 
 	const preparer = createMeshPreparer();
 	let disposed = false;
 
-	const add = async (organ: OrganMeshInfo, source: THREE.Group): Promise<Part | null> => {
+	const add = async (organ: OrganMeshInfo, source: THREE.Group, color: string): Promise<Part | null> => {
 		const geometry = plainGeometry(source);
 		disposeSceneResources(source);
 		if (!geometry) return null;
 		await preparer.prepare(geometry); // smoothing and the click index, off the page's main thread
 		if (disposed) return null;
-		const system = systemOf(organ.name);
-		const color = new THREE.Color(system.color);
-		if (system.key !== "tumour") color.offsetHSL(0, 0, (((organ.id * 37) % 11) - 5) / 100); // tell neighbours apart
-		const solid = new THREE.MeshPhysicalMaterial({ color, roughness: 0.48, clearcoat: 0.35, clearcoatRoughness: 0.4, side: THREE.DoubleSide });
-		if (system.key === "tumour") {
-			solid.emissive.set("#b8c400");
-			solid.emissiveIntensity = 0.9;
+		const system = systemOf(organ.name).key;
+		const solid = new THREE.MeshStandardMaterial({ color, roughness: 0.75, metalness: 0, side: THREE.DoubleSide });
+		if (system === "tumour") {
+			solid.emissive.set(color);
+			solid.emissiveIntensity = 0.35;
 		}
-		const open = windowed(solid.clone());
-		const mesh = new THREE.Mesh<THREE.BufferGeometry, THREE.Material>(geometry, open);
+		// Surroundings keep their shape but give up their colour, or a hundred see-through parts turn to mud.
+		// Organs keep a little of theirs, to stay readable around what they contain.
+		const faint = new THREE.MeshStandardMaterial({
+			color: system === "organs" ? color : "#9aa0aa",
+			roughness: 0.75,
+			metalness: 0,
+			transparent: true,
+			depthWrite: false,
+			opacity: system === "organs" ? 0.2 : 0.045,
+		});
+		const mesh = new THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>(geometry, solid);
 		mesh.raycast = acceleratedRaycast;
 		scene.add(mesh);
 		const part: Part = {
-			id: organ.id, name: organ.name, system: system.key, mesh, solid, open, glass: glassMaterial(color),
+			id: organ.id, name: organ.name, system, color, mesh, solid, faint,
 			center: geometry.boundingBox!.getCenter(new THREE.Vector3()),
 		};
 		parts.set(organ.id, part);
@@ -159,60 +117,48 @@ export function createFocusScene(host: HTMLElement) {
 	};
 
 	const update = (next: SceneState) => {
-		state = next;
 		const bounds = new THREE.Box3();
 		for (const part of parts.values()) bounds.union(part.mesh.geometry.boundingBox!);
 		bounds.getCenter(middle);
 		for (const part of parts.values()) {
 			const mode = next.modes[part.system];
 			part.mesh.visible = mode !== "off" && !next.hidden(part.id);
-			part.mesh.material = part.id === next.targetId ? part.solid : mode === "glass" ? part.glass : part.open;
-			part.mesh.renderOrder = part.mesh.material === part.glass ? 5 : 0;
+			part.mesh.material = part.id === next.targetId || mode === "solid" ? part.solid : part.faint;
 			part.mesh.position.copy(part.center).sub(middle).multiplyScalar(next.spread * 1.6);
-			for (const material of [part.solid, part.open]) {
-				const transparent = next.opacity < 1;
-				if (material.transparent !== transparent) {
-					material.transparent = transparent;
-					material.needsUpdate = true;
-				}
-				material.opacity = next.opacity;
+			const transparent = next.opacity < 1;
+			if (part.solid.transparent !== transparent) {
+				part.solid.transparent = transparent;
+				part.solid.needsUpdate = true;
 			}
+			part.solid.opacity = next.opacity;
+		}
+		cross.visible = !!next.crosshair && parts.size > 0;
+		if (next.crosshair) {
+			const [x, y, z] = next.crosshair;
+			const { min, max } = bounds;
+			const reach = 50;
+			const line = cross.geometry.getAttribute("position") as THREE.BufferAttribute;
+			line.array.set([
+				min.x - reach, y, z, max.x + reach, y, z,
+				x, min.y - reach, z, x, max.y + reach, z,
+				x, y, min.z - reach, x, y, max.z + reach,
+			]);
+			line.needsUpdate = true;
 		}
 		if (!framed && parts.size) {
-			// front, a little to one side
+			// the standard viewer's opening angle, far enough back to fit the body
 			const size = bounds.getSize(new THREE.Vector3()).length();
 			controls.target.copy(middle);
-			camera.position.set(middle.x - size * 0.38, middle.y + size * 0.3, middle.z - size * 1.35);
+			camera.position.set(0, 250, 650).normalize().multiplyScalar(size * 1.25).add(middle);
 			framed = true;
 		}
 		dirty = true;
-	};
-
-	const sphere = new THREE.Sphere();
-	const projected = new THREE.Vector3();
-	const placeWindow = () => {
-		const goal = state?.targetId == null ? undefined : parts.get(state.targetId);
-		if (!goal || !state?.window || !goal.mesh.visible) {
-			win.uRadius.value = 0;
-			return;
-		}
-		goal.mesh.geometry.boundingBox!.getBoundingSphere(sphere);
-		sphere.center.add(goal.mesh.position);
-		const depth = -projected.copy(sphere.center).applyMatrix4(camera.matrixWorldInverse).z;
-		const height = renderer.domElement.height;
-		const scale = height / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * depth);
-		projected.copy(sphere.center).project(camera);
-		win.uCentre.value.set(((projected.x + 1) / 2) * renderer.domElement.width, ((projected.y + 1) / 2) * height);
-		win.uRadius.value = sphere.radius * scale * 0.95 + 12;
-		win.uDepth.value = depth - sphere.radius * 0.35;
 	};
 
 	const resize = () => {
 		const width = Math.max(1, host.clientWidth);
 		const height = Math.max(1, host.clientHeight);
 		renderer.setSize(width, height);
-		composer.setPixelRatio(renderer.getPixelRatio());
-		composer.setSize(width, height);
 		camera.aspect = width / height;
 		camera.updateProjectionMatrix();
 		dirty = true;
@@ -220,20 +166,13 @@ export function createFocusScene(host: HTMLElement) {
 	const observer = new ResizeObserver(resize);
 	observer.observe(host);
 	resize();
-	let moving = false;
 	controls.addEventListener("change", () => { dirty = true; });
-	controls.addEventListener("start", () => { moving = true; });
-	controls.addEventListener("end", () => { moving = false; dirty = true; });
 
 	renderer.setAnimationLoop(() => {
 		controls.update();
 		if (!dirty) return; // a still picture costs nothing
 		dirty = false;
-		camera.updateMatrixWorld();
-		placeWindow();
-		// Soft shadows and smoothing of edges cost too much per frame while turning; they return when it stops.
-		if (moving) renderer.render(scene, camera);
-		else composer.render();
+		renderer.render(scene, camera);
 	});
 
 	const raycaster = new THREE.Raycaster();
@@ -248,7 +187,7 @@ export function createFocusScene(host: HTMLElement) {
 		const byMesh = new Map(all.map((part) => [part.mesh as THREE.Object3D, part]));
 		const solid = hits.find((hit) => {
 			const part = byMesh.get(hit.object)!;
-			return part.mesh.material !== part.glass;
+			return part.mesh.material === part.solid;
 		});
 		const hit = solid ?? hits[0];
 		return hit ? byMesh.get(hit.object)! : null;
@@ -263,13 +202,11 @@ export function createFocusScene(host: HTMLElement) {
 		for (const part of parts.values()) {
 			part.mesh.geometry.dispose();
 			part.solid.dispose();
-			part.open.dispose();
-			part.glass.dispose();
+			part.faint.dispose();
 		}
+		cross.geometry.dispose();
+		cross.material.dispose();
 		parts.clear();
-		environment.dispose();
-		pmrem.dispose();
-		composer.dispose();
 		renderer.dispose();
 		renderer.forceContextLoss();
 		renderer.domElement.remove();

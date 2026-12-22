@@ -193,7 +193,7 @@ export function SegmentationMeshViewer(props: SegmentationMeshViewerProps) {
   if (isFocusViewAsked() && !props.isSession && !props.loading) {
     return (
       <Suspense fallback={<div role="status">Loading 3D segmentation...</div>}>
-        <FocusMeshViewer caseId={props.caseId} checkState={props.checkState} opacity={props.opacity} loadManifest={fetchMeshManifest} />
+        <FocusMeshViewer caseId={props.caseId} checkState={props.checkState} opacity={props.opacity} loadManifest={fetchMeshManifest} crosshairMm={props.crosshairMm} labelColorMap={props.labelColorMap} />
       </Suspense>
     );
   }

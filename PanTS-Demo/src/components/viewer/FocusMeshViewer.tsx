@@ -1,12 +1,16 @@
 /**
  * Opt-in 3D view (?view3d=new) for scans with very many structures. Every part is loaded and shown; what you are
- * studying is solid, its surroundings are faint, and a see-through window opens in front of it as you turn.
+ * studying is solid and its surroundings are see-through. Styled like the standard mesh viewer.
  */
+import type { Color } from "@cornerstonejs/core/types";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { segmentation_category_colors } from "../../helpers/constants";
+import { cornerstoneLpsMmToThree, type Vec3 } from "../../helpers/utils";
 import { modesFor, SYSTEMS, type DrawMode, type SystemKey, type ViewName } from "../../helpers/viewer/anatomySystems";
 import { createFocusScene, type FocusScene } from "../../helpers/viewer/focusScene";
 import { parseGlbArrayBuffer, streamMeshPack } from "../../helpers/viewer/meshPackLoader";
 import type { MeshManifest, OrganMeshInfo } from "../../types";
+import { rgbToHex } from "./OrganMesh";
 import "./FocusMeshViewer.css";
 
 type Props = {
@@ -14,17 +18,19 @@ type Props = {
 	checkState: boolean[];
 	opacity: number;
 	loadManifest: (caseId: string) => Promise<MeshManifest>;
+	crosshairMm: Vec3 | null;
+	labelColorMap?: { [key: number]: Color };
 };
 
-type Listed = { id: number; name: string; system: SystemKey };
+type Listed = { id: number; name: string; system: SystemKey; color: string };
 
 const VIEWS: { key: ViewName; label: string }[] = [
 	{ key: "tumour", label: "Tumour" },
 	{ key: "organs", label: "Organs" },
-	{ key: "all", label: "Everything" },
+	{ key: "all", label: "All" },
 ];
 
-export default function FocusMeshViewer({ caseId, checkState, opacity, loadManifest }: Props) {
+export default function FocusMeshViewer({ caseId, checkState, opacity, loadManifest, crosshairMm, labelColorMap }: Props) {
 	const hostRef = useRef<HTMLDivElement>(null);
 	const sceneRef = useRef<FocusScene | null>(null);
 	const [total, setTotal] = useState(0);
@@ -33,7 +39,9 @@ export default function FocusMeshViewer({ caseId, checkState, opacity, loadManif
 	const [view, setView] = useState<ViewName>("tumour");
 	const [modes, setModes] = useState(() => modesFor("tumour"));
 	const [focusedId, setFocusedId] = useState<number | null>(null);
-	const [seeThrough, setSeeThrough] = useState(true);
+	const [center, setCenter] = useState<Vec3 | null>(null);
+	const colorsRef = useRef(labelColorMap);
+	colorsRef.current = labelColorMap;
 	const [spread, setSpread] = useState(0);
 	const [drawer, setDrawer] = useState(false);
 	const [query, setQuery] = useState("");
@@ -67,9 +75,11 @@ export default function FocusMeshViewer({ caseId, checkState, opacity, loadManif
 		const adding: Promise<void>[] = [];
 		const add = (organ: OrganMeshInfo, group: Parameters<FocusScene["add"]>[1]) => {
 			if (controller.signal.aborted) return;
-			adding.push(scene.add(organ, group).then((part) => {
+			// the same colour this part has in the slices and the standard viewer
+			const rgba = colorsRef.current?.[organ.id] ?? segmentation_category_colors[organ.id] ?? [200, 200, 200, 255];
+			adding.push(scene.add(organ, group, rgbToHex(...(rgba as [number, number, number, number]))).then((part) => {
 				if (!part || controller.signal.aborted) return;
-				pending.push({ id: part.id, name: part.name, system: part.system });
+				pending.push({ id: part.id, name: part.name, system: part.system, color: part.color });
 				timer ??= setTimeout(flush, 250);
 			}).catch((error: unknown) => console.error(`Failed to prepare ${organ.name}`, error)));
 		};
@@ -86,6 +96,7 @@ export default function FocusMeshViewer({ caseId, checkState, opacity, loadManif
 			const manifest = await loadManifest(caseId);
 			if (controller.signal.aborted) return;
 			setTotal(manifest.organs.length);
+			setCenter(manifest.center as Vec3);
 			const byId = new Map(manifest.organs.map((organ) => [organ.id, organ]));
 			let rest = manifest.organs;
 			if (manifest.meshPack?.shards?.length) {
@@ -123,10 +134,11 @@ export default function FocusMeshViewer({ caseId, checkState, opacity, loadManif
 
 	useEffect(() => {
 		sceneRef.current?.update({
-			modes, targetId, focusedId, window: seeThrough, spread, opacity: opacity / 100,
+			modes, targetId, focusedId, spread, opacity: opacity / 100,
+			crosshair: center && crosshairMm ? cornerstoneLpsMmToThree(crosshairMm, center) : null,
 			hidden: (id) => checkState[id] === false,
 		});
-	}, [listed, modes, targetId, focusedId, seeThrough, spread, opacity, checkState]);
+	}, [listed, modes, targetId, focusedId, spread, opacity, checkState, center, crosshairMm]);
 
 	const chooseView = (next: ViewName) => {
 		setView(next);
@@ -164,15 +176,18 @@ export default function FocusMeshViewer({ caseId, checkState, opacity, loadManif
 				}}
 				onPointerLeave={() => setTip(null)}
 			/>
-			<div className="focus3d__bar">
-				{VIEWS.map(({ key, label }) => (
-					<button key={key} type="button" aria-pressed={view === key} onClick={() => chooseView(key)}>{label}</button>
-				))}
-				<button type="button" aria-pressed={seeThrough} onClick={() => setSeeThrough((on) => !on)}>See-through</button>
-				<button type="button" aria-pressed={drawer} onClick={() => setDrawer((open) => !open)}>Parts</button>
-				<span className="focus3d__status" role="status">
-					{failed ? "3D structures unavailable." : `${listed.length} of ${total} parts loaded`}
-				</span>
+			<div className="vp-3dbar focus3d__bar">
+				<div className="vp-3dbar__modes" role="group" aria-label="3D focus">
+					{VIEWS.map(({ key, label }) => (
+						<button key={key} type="button" className={`vp-3dbar__btn ${view === key ? "is-active" : ""}`} aria-pressed={view === key} onClick={() => chooseView(key)}>{label}</button>
+					))}
+				</div>
+				<div className="vp-3dbar__presets">
+					<button type="button" className={`vp-3dbar__btn ${drawer ? "is-active" : ""}`} aria-pressed={drawer} onClick={() => setDrawer((open) => !open)}>Parts</button>
+				</div>
+			</div>
+			<div className="mesh-viewer-status">
+				<span role="status">{failed ? "3D structures unavailable." : `${listed.length} of ${total} meshes loaded.`}</span>
 			</div>
 			{drawer && (
 				<div className="focus3d__drawer">
@@ -185,22 +200,22 @@ export default function FocusMeshViewer({ caseId, checkState, opacity, loadManif
 						return (
 							<div key={system.key}>
 								<div className="focus3d__row">
-									<span className="focus3d__dot" style={{ background: system.color }} />
 									<button type="button" className="focus3d__name" aria-expanded={expanded}
 										onClick={() => setOpenSystem((current) => (current === system.key ? null : system.key))}>
-										{system.label} ({mine.length})
+										{system.label} <span className="focus3d__count">{mine.length}</span>
 									</button>
 									<span className="focus3d__seg">
 										{(["solid", "glass", "off"] as DrawMode[]).map((mode) => (
 											<button key={mode} type="button" aria-pressed={modes[system.key] === mode}
 												onClick={() => setModes((current) => ({ ...current, [system.key]: mode }))}>
-												{mode === "solid" ? "Solid" : mode === "glass" ? "Glass" : "Off"}
+												{mode === "solid" ? "Solid" : mode === "glass" ? "Faint" : "Off"}
 											</button>
 										))}
 									</span>
 								</div>
 								{expanded && shown.sort((a, b) => a.name.localeCompare(b.name)).map((part) => (
 									<button key={part.id} type="button" className="focus3d__part" aria-pressed={focusedId === part.id} onClick={() => toggle(part.id)}>
+										<span className="focus3d__dot" style={{ background: part.color }} />
 										{part.name}
 									</button>
 								))}
