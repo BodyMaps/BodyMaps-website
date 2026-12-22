@@ -19,24 +19,18 @@ type Props = {
 	opacity: number;
 	loadManifest: (caseId: string) => Promise<MeshManifest>;
 	crosshairMm: Vec3 | null;
+	view: ViewName;
 	labelColorMap?: { [key: number]: Color };
 };
 
 type Listed = { id: number; system: SystemKey };
 
-const VIEWS: { key: ViewName; label: string }[] = [
-	{ key: "tumour", label: "Tumour" },
-	{ key: "organs", label: "Organs" },
-	{ key: "all", label: "All" },
-];
-
-export default function FocusMeshViewer({ caseId, checkState, opacity, loadManifest, crosshairMm, labelColorMap }: Props) {
+export default function FocusMeshViewer({ caseId, checkState, opacity, loadManifest, crosshairMm, labelColorMap, view }: Props) {
 	const hostRef = useRef<HTMLDivElement>(null);
 	const sceneRef = useRef<FocusScene | null>(null);
 	const [total, setTotal] = useState(0);
 	const [listed, setListed] = useState<Listed[]>([]);
 	const [failed, setFailed] = useState(false);
-	const [view, setView] = useState<ViewName>("tumour");
 	const [focusedId, setFocusedId] = useState<number | null>(null);
 	const [center, setCenter] = useState<Vec3 | null>(null);
 	const colorsRef = useRef(labelColorMap);
@@ -136,10 +130,8 @@ export default function FocusMeshViewer({ caseId, checkState, opacity, loadManif
 		});
 	}, [listed, modes, targetId, opacity, checkState, center, crosshairMm]);
 
-	const chooseView = (next: ViewName) => {
-		setView(next);
-		setFocusedId(null);
-	};
+	// choosing another view lets go of a clicked part
+	useEffect(() => setFocusedId(null), [view]);
 
 	// A click (not a drag) picks a part; hovering names it.
 	const down = useRef<[number, number] | null>(null);
@@ -168,13 +160,6 @@ export default function FocusMeshViewer({ caseId, checkState, opacity, loadManif
 				}}
 				onPointerLeave={() => setTip(null)}
 			/>
-			<div className="vp-3dbar focus3d__bar">
-				<div className="vp-3dbar__modes" role="group" aria-label="3D focus">
-					{VIEWS.map(({ key, label }) => (
-						<button key={key} type="button" className={`vp-3dbar__btn ${view === key ? "is-active" : ""}`} aria-pressed={view === key} onClick={() => chooseView(key)}>{label}</button>
-					))}
-				</div>
-			</div>
 			<div className="mesh-viewer-status">
 				<span role="status">{failed ? "3D structures unavailable." : `${listed.length} of ${total} meshes loaded.`}</span>
 			</div>
