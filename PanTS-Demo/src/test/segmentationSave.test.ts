@@ -9,6 +9,17 @@ function deferred() {
 }
 
 describe("segmentation save feedback", () => {
+	it("only clears edits included in the shared upload", () => {
+		const { result } = renderHook(() => useSegmentationSave("case-1", vi.fn()));
+		act(() => result.current.markEdited());
+		const acknowledge = result.current.beginSharedSave();
+		act(() => result.current.markEdited());
+		act(() => { acknowledge(); });
+		expect(result.current.state.status).toBe("dirty");
+		act(() => { result.current.beginSharedSave()(); });
+		expect(result.current.state.status).toBe("saved");
+	});
+
 	it("reports failure and allows a successful retry", async () => {
 		const operation = vi.fn().mockRejectedValueOnce(new Error("Offline")).mockResolvedValueOnce(undefined);
 		const { result } = renderHook(() => useSegmentationSave("case-1", operation));

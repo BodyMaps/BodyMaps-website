@@ -313,6 +313,17 @@ describe("handing out cases from the window", () => {
 		expect(await form.findByText(/That is 41 cases/)).toBeInTheDocument();
 	});
 
+	it("opts into tumor review explicitly when handing out cases", async () => {
+		open();
+		const form = await fill("55 to 95", "Pancreas");
+		const mode = form.getByRole("checkbox", { name: "Tumor review" });
+		expect(mode).not.toBeChecked();
+		await userEvent.click(mode);
+		await userEvent.click(await form.findByRole("checkbox", { name: /Rad One/ }));
+		await userEvent.click(form.getByRole("button", { name: "Hand out cases" }));
+		await waitFor(() => expect(fake.calls.find(c => c.method === "POST")?.body).toMatchObject({ tumor_review: true }));
+	});
+
 	it("hands a range to one person, closes the window, says so, and shows it on their card", async () => {
 		open();
 		const form = await fill("55 to 95", "Veins and arteries");

@@ -7,6 +7,7 @@ import { AuthProvider } from "../contexts/authContext";
 import { type Fake, assignment, makeFake } from "./assignmentsFakeServer";
 
 let fake: Fake;
+let saveBlock: string | undefined;
 
 function Where() {
 	return <div data-testid="where">{useLocation().pathname}</div>;
@@ -16,7 +17,7 @@ function Viewer({ caseId }: { caseId: string }) {
 	return (
 		<>
 			<Where />
-			<AssignmentBar caseId={caseId} />
+			<AssignmentBar saveBlock={saveBlock} caseId={caseId} />
 		</>
 	);
 }
@@ -39,6 +40,7 @@ function CaseHost() {
 }
 
 beforeEach(() => {
+	saveBlock = undefined;
 	localStorage.clear();
 	fake = makeFake();
 	fake.install();
@@ -184,5 +186,47 @@ describe("working through cases", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Flag, next case" }));
 		await waitFor(() => expect(fake.assignments.find((a) => a.id === "b")!.marks).toEqual({ "57": "flagged" }));
 		expect(fake.assignments.find((a) => a.id === "a")!.marks).toEqual({});
+	});
+});
+
+describe("tumor review", () => {
+	it("requires a choice, retains it on failure and clears it on the next case", async () => {
+		fake.assignments = [assignment({ tumor_review: true })];
+		fake.failNext.PUT = 500;
+		open("/case/55");
+		const save = await screen.findByRole("button", { name: "Save & next" });
+		expect(save).toBeDisabled();
+		await userEvent.click(screen.getByLabelText("No tumor"));
+		await userEvent.click(save);
+		await screen.findByRole("alert");
+		expect(screen.getByLabelText("No tumor")).toBeChecked();
+		expect(screen.getByTestId("where")).toHaveTextContent("/case/55");
+		await userEvent.click(save);
+		await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/case/56"));
+		expect(fake.calls.find(c => c.method === "PUT")?.body).toEqual({ status: "done", assessment: "absent" });
+		expect(screen.getByLabelText("No tumor")).not.toBeChecked();
+	});
+
+	it("replaces a finding with a reason when flagging", async () => {
+		fake.assignments = [assignment({ tumor_review: true, reviews: { 55: { assessment: "uncertain" } }, marks: { 55: "done" } })];
+		open("/case/55");
+		expect(await screen.findByLabelText("Uncertain")).toBeChecked();
+		await userEvent.selectOptions(screen.getByLabelText("Flag reason"), "ambiguous_lesion");
+		expect(screen.getByLabelText("Uncertain")).not.toBeChecked();
+		await userEvent.click(screen.getByRole("button", { name: "Flag & next" }));
+		await waitFor(() => expect(fake.calls.find(c => c.method === "PUT")?.body)
+			.toEqual({ status: "flagged", flag_reason: "ambiguous_lesion" }));
+	});
+
+	it("cannot mark a case with unsaved changes", async () => {
+		saveBlock = "Save your annotation before marking this case.";
+		fake.assignments = [assignment({ tumor_review: true })];
+		open();
+		await userEvent.click(await screen.findByLabelText("Tumor present"));
+		expect(screen.getByText(saveBlock)).toBeVisible();
+		expect(screen.getByRole("button", { name: "Save & next" })).toBeDisabled();
+		await userEvent.selectOptions(screen.getByLabelText("Flag reason"), "poor_quality");
+		expect(screen.getByRole("button", { name: "Flag & next" })).toBeDisabled();
+		expect(fake.calls.some(c => c.method === "PUT")).toBe(false);
 	});
 });

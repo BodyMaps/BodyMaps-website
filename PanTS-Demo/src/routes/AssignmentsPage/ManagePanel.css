@@ -174,3 +174,6 @@ textarea.asg-input { resize: vertical; min-height: 64px; }
 .asg-upload-state { font-size: 14px; color: #5a6175; }
 .asg-upload-state--stored { color: #14502f; }
 .asg-upload-state--failed { color: #9b1c1c; }
+
+.asg-reviews { max-height: 12rem; overflow: auto; font-size: 14px; line-height: 1.7; }
+.asg-reviews summary { color: #002d72; cursor: pointer; font-weight: 600; }

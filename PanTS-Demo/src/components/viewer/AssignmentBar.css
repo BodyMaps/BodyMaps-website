@@ -48,3 +48,17 @@
 	.asg-bar { padding: 6px 10px; }
 	.asg-bar-btn { flex: 1 1 auto; text-align: center; }
 }
+
+.asg-findings { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.asg-findings label {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	padding: 5px 8px;
+	border-radius: 6px;
+	cursor: pointer;
+}
+.asg-findings input { margin: 0; accent-color: #205a40; }
+.asg-findings label:hover { background: rgba(255, 255, 255, 0.14); }
+.asg-findings label:has(:checked) { background: #e6f6ed; color: #123f2b; }
+.asg-bar select option { color: CanvasText; background: Canvas; }

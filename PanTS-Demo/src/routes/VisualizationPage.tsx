@@ -2467,14 +2467,11 @@ function VisualizationPage({ liveRoom, soloChallenge, quizPractice }: Visualizat
 	// A dataset scan (PanTS, CancerVerse, AbdomenAtlas) has ONE version for everybody and nobody keeps a private
 	// copy on the server. Everyone can "Save to computer" (a NIfTI file); approved annotators can also
 	// "Save to JHU server", which replaces what every visitor sees.
-	const sharedSaveClearsOnlyRef = useRef(false);
 	const isDatasetScan = !sessionId && !isLocalNifti && !isDicom && !isReconstruction && !isLiveRoom
 		&& !isSoloChallenge && !isQuizPractice && /^(\d+|PanTS_?\d+|CV_?\d+|BDMAP_?\d+)$/i.test(String(caseId));
 	const saveOperation = useCallback(async () => {
 		const targetId = caseId || sessionId;
 		if (isDatasetScan) {
-			// "Save to computer". The shared save runs this too, only to clear the unsaved state: no download then.
-			if (sharedSaveClearsOnlyRef.current) return;
 			const exported = getSegmentationExport();
 			if (!exported) throw new Error("No segmentation volume loaded or scalar data is unavailable.");
 			downloadBytes(await labelmapToNiftiGz(exported, exported.data), segmentationFileName(caseId));
@@ -2491,7 +2488,7 @@ function VisualizationPage({ liveRoom, soloChallenge, quizPractice }: Visualizat
 			throw e;
 		}
 	}, [caseId, sessionId, hdReady, isDatasetScan, isLocalNifti, isDicom, isReconstruction, isLiveRoom, isSoloChallenge, isQuizPractice, ownerId, enhanceSettling, enhance.state]);
-	const { state: saveState, save: triggerSave, markEdited } = useSegmentationSave(
+	const { state: saveState, save: triggerSave, markEdited, beginSharedSave } = useSegmentationSave(
 		`${ownerId}:${caseId || sessionId}:${isLocalNifti}:${isDicom}:${isReconstruction}`, saveOperation,
 	);
 	// "Save to JHU server": approved annotators replace the version of a dataset scan that everyone sees.
@@ -2522,13 +2519,13 @@ function VisualizationPage({ liveRoom, soloChallenge, quizPractice }: Visualizat
 			? ` It currently shows the version saved by ${sharedStatus.saved_by || "another annotator"}.`
 			: " It currently shows the original annotation.";
 		if (!window.confirm(`Replace the annotation of case ${caseId} for EVERYONE?${previous} The version you replace is kept on the server.`)) return;
+		const acknowledge = beginSharedSave();
 		setSharedSave({ status: "saving" });
 		try {
 			const res = await saveSharedSegmentation(API_BASE, caseId, hdReady ? "full" : "low", ownerId, sharedStatus?.revision ?? "none");
+			if (!acknowledge()) return;
 			sessionRef.current?.log("edit", `Saved shared annotation (${res.labelled_voxels} voxels)`, 2000);
 			setSharedSave({ status: "saved" });
-			sharedSaveClearsOnlyRef.current = true; // what everyone sees is saved: nothing left to download
-			try { await triggerSave(); } finally { sharedSaveClearsOnlyRef.current = false; }
 			fetchSharedAnnotationStatus(API_BASE, caseId).then(setSharedStatus).catch(() => undefined);
 		} catch (e) {
 			const message = e instanceof Error ? e.message : "Shared save failed";
@@ -2539,7 +2536,7 @@ function VisualizationPage({ liveRoom, soloChallenge, quizPractice }: Visualizat
 			// minute's check.
 			void refreshEditLock();
 		}
-	}, [sharedEligible, sharedSave.status, sharedStatus, caseId, hdReady, ownerId, triggerSave, refreshEditLock]);
+	}, [sharedEligible, sharedSave.status, sharedStatus, caseId, hdReady, ownerId, beginSharedSave, refreshEditLock]);
 	useEffect(() => {
 		if (editLock.blockedBy && (editMode !== null || activeToolbarTool !== null)) handleToolbarToolChange(null);
 	}, [editLock.blockedBy, editMode, activeToolbarTool]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -4366,11 +4363,18 @@ const aiAvailableOrgans = useMemo(() => {
 	// 	return null;
 	// }
 
+	// A library mask may be saved locally or published to everyone. Keep that choice
+	// in the viewer and never silently publish changes when marking a case.
+	const assignmentBlock = isSaving || sharedSave.status === "saving"
+		? "Saving annotation…"
+		: saveState.status === "dirty" || saveState.status === "error" || sharedSave.status === "error"
+			? "Save your annotation before marking this case."
+			: undefined;
 	if (caseError) {
 		return (
 			<>
 				{/* An annotator whose assignment holds a case that will not open must still be able to flag it and move on. */}
-				{pantsCase && !sessionId && !liveRoom && !soloChallenge && !quizPractice && <AssignmentBar caseId={String(pantsCase)} />}
+				{pantsCase && !sessionId && !liveRoom && !soloChallenge && !quizPractice && <AssignmentBar caseId={String(pantsCase)} saveBlock={assignmentBlock} />}
 				<MessagePage eyebrow="Case" title="This case isn't available" alert actions={[
 					{ label: "Browse the dataset", to: "/dashboard" },
 					{ label: "Retry", onClick: () => setProbeAttempt((n) => n + 1) },
@@ -4421,7 +4425,7 @@ const aiAvailableOrgans = useMemo(() => {
 			)}
 			{soloChallenge && <SoloChallengeHeader controller={soloChallenge} />}
 			{quizPractice && <QuizPracticeHeader controller={quizPractice} />}
-			{pantsCase && !sessionId && !liveRoom && !soloChallenge && !quizPractice && <AssignmentBar caseId={String(pantsCase)} />}
+			{pantsCase && !sessionId && !liveRoom && !soloChallenge && !quizPractice && <AssignmentBar caseId={String(pantsCase)} saveBlock={assignmentBlock} />}
 			{editLock.blockedBy && (
 				<EditLockBanner
 					holder={editLock.blockedBy}

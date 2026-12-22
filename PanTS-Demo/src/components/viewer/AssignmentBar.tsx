@@ -4,6 +4,9 @@ import { useAuth } from "../../contexts/authContext";
 import {
 	type Assignment,
 	type CaseStatus,
+	type Review,
+	assessments,
+	flagReasons,
 	assignmentsFor,
 	fetchMine,
 	isLibraryAssignment,
@@ -25,7 +28,7 @@ const hrefFor = (a: Assignment, k: number) => (isLibraryAssignment(a) ? String(k
 
 const STATUS_TEXT: Record<CaseStatus, string> = { todo: "Not marked yet", done: "Marked done", flagged: "Flagged for a second look" };
 
-export default function AssignmentBar({ caseId }: { caseId: string }) {
+export default function AssignmentBar({ caseId, saveBlock }: { caseId: string; saveBlock?: string }) {
 	const { user, isAuthenticated } = useAuth();
 	const eligible = isAuthenticated && !!user && memberProjects(user).length > 0;
 	const [list, setList] = useState<Assignment[] | null>(null);
@@ -53,12 +56,13 @@ export default function AssignmentBar({ caseId }: { caseId: string }) {
 	}, [list, n, project?.code]); // eslint-disable-line react-hooks/exhaustive-deps
 	if (!eligible || n === null || matches.length === 0 || !list) return null;
 	// Keyed by case so a new case starts clean: no old error, no old "all done" message.
-	return <Strip key={n} n={n} matches={matches} setList={setList} />;
+	return <Strip key={caseId} saveBlock={saveBlock} n={n} matches={matches} setList={setList} />;
 }
 
-function Strip({ n, matches, setList }: { n: number; matches: Assignment[]; setList: React.Dispatch<React.SetStateAction<Assignment[] | null>> }) {
+function Strip({ n, matches, setList, saveBlock }: { saveBlock?: string; n: number; matches: Assignment[]; setList: React.Dispatch<React.SetStateAction<Assignment[] | null>> }) {
 	const navigate = useNavigate();
 	const [picked, setPicked] = useState<string | null>(null);
+	const [draft, setDraft] = useState<Review | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [finished, setFinished] = useState<string | null>(null);
@@ -73,13 +77,16 @@ function Strip({ n, matches, setList }: { n: number; matches: Assignment[]; setL
 
 	const current = matches.find((a) => a.id === picked) ?? matches[0];
 	const status = statusOf(current, n);
+	const review = draft ?? current.reviews?.[n] ?? {};
+	const blocked = busy || Boolean(saveBlock);
 
 	const apply = async (next: CaseStatus, advance: boolean) => {
-		if (inFlight.current) return;
+		if (inFlight.current || (advance && saveBlock)) return;
 		inFlight.current = true;
 		setBusy(true);
 		setError(null);
-		const res = await markCase(current.id, n, next);
+		const result = current.tumor_review && advance ? review : undefined;
+		const res = await markCase(current.id, n, next, result);
 		inFlight.current = false;
 		if (!alive.current) return;
 		setBusy(false);
@@ -90,6 +97,12 @@ function Strip({ n, matches, setList }: { n: number; matches: Assignment[]; setL
 		const updated: Assignment = { ...res.data, marks: { ...(current.marks ?? {}) } };
 		if (next === "todo") delete updated.marks![String(n)];
 		else updated.marks![String(n)] = next;
+		if (current.tumor_review) {
+			updated.reviews = { ...current.reviews };
+			if (result) updated.reviews[n] = result;
+			else delete updated.reviews[n];
+			setDraft(null);
+		}
 		setList((all) => (all ? all.map((a) => (a.id === updated.id ? updated : a)) : all));
 		if (!advance) return;
 		const target = nextTodo(updated, n);
@@ -103,7 +116,12 @@ function Strip({ n, matches, setList }: { n: number; matches: Assignment[]; setL
 		<div className="asg-bar" role="region" aria-label="Assignment" data-testid="assignment-bar">
 			<div className="asg-bar-info">
 				{matches.length > 1 ? (
-					<select aria-label="Assignment" value={current.id} onChange={(e) => setPicked(e.target.value)}>
+					<select aria-label="Assignment" value={current.id} disabled={busy} onChange={(e) => {
+							setPicked(e.target.value);
+							setDraft(null);
+							setFinished(null);
+							setError(null);
+						}}>
 						{matches.map((a) => <option key={a.id} value={a.id}>{a.task}</option>)}
 					</select>
 				) : (
@@ -119,10 +137,36 @@ function Strip({ n, matches, setList }: { n: number; matches: Assignment[]; setL
 					<span className="asg-bar-finished" role="status">{finished}</span>
 				) : (
 					<>
-						<button type="button" className="asg-bar-btn asg-bar-btn--primary" disabled={busy} onClick={() => void apply("done", true)}>
-							{busy ? "Saving…" : "Done, next case"}
-						</button>
-						<button type="button" className="asg-bar-btn" disabled={busy} onClick={() => void apply("flagged", true)}>Flag, next case</button>
+						{current.tumor_review ? (
+							<>
+								<div className="asg-findings" role="group" aria-label="Tumor assessment">
+									{(Object.keys(assessments) as Array<keyof typeof assessments>).map((key) => (
+										<label key={key}>
+											<input type="radio" name="tumor-assessment" checked={review.assessment === key}
+												disabled={busy} onChange={() => setDraft({ assessment: key })} />
+											{assessments[key]}
+										</label>
+									))}
+								</div>
+								<select aria-label="Flag reason" disabled={busy} value={review.flag_reason ?? ""}
+									onChange={(e) => setDraft({ flag_reason: (e.target.value || null) as Review["flag_reason"] })}>
+									<option value="">Flag reason…</option>
+									{Object.entries(flagReasons).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+								</select>
+								<button type="button" className="asg-bar-btn asg-bar-btn--primary"
+									disabled={blocked || (!review.assessment && !review.flag_reason)}
+									onClick={() => void apply(review.flag_reason ? "flagged" : "done", true)}>
+									{busy ? "Saving…" : review.flag_reason ? "Flag & next" : "Save & next"}
+								</button>
+							</>
+						) : (
+							<>
+								<button type="button" className="asg-bar-btn asg-bar-btn--primary" disabled={blocked} onClick={() => void apply("done", true)}>
+									{busy ? "Saving…" : "Done, next case"}
+								</button>
+								<button type="button" className="asg-bar-btn" disabled={blocked} onClick={() => void apply("flagged", true)}>Flag, next case</button>
+							</>
+						)}
 						{status !== "todo" && (
 							<button type="button" className="asg-bar-btn" disabled={busy} onClick={() => void apply("todo", false)}>Mark as not done</button>
 						)}
@@ -133,6 +177,7 @@ function Strip({ n, matches, setList }: { n: number; matches: Assignment[]; setL
 				)}
 				<Link className="asg-bar-link" to="/assignments">All my cases</Link>
 			</div>
+			{saveBlock && <p className="asg-bar-error" role="status">{saveBlock}</p>}
 			{error && <p className="asg-bar-error" role="alert">{error}</p>}
 		</div>
 	);
