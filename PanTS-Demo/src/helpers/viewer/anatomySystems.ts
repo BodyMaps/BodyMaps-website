@@ -14,9 +14,9 @@ export const FOCUS_VIEWS: { key: ViewName; label: string }[] = [
 	{ key: "tumour", label: "Tumour" },
 ];
 
-/** Bones share one ivory, the default bone colour of 3D Slicer, so the skeleton reads as one thing. */
+/** Bones, and the cartilage and discs that join them, share one ivory, the default bone colour of 3D Slicer, so the skeleton reads as one thing. */
 export const BONE_COLOR: [number, number, number, number] = [241, 214, 145, 255];
-const BONE = /vertebra|\brib\b|sternum|clavicle|scapula|humerus|femur|\bhip\b|sacrum|skull|mandible|maxilla/i;
+const BONE = /vertebra|\brib\b|sternum|clavicle|scapula|humerus|femur|\bhip\b|sacrum|skull|mandible|maxilla|costal cartilage|intervertebral disc/i;
 export const isBone = (name: string) => BONE.test(name);
 
 const TUMOUR = /\b(lesion|tumou?r)\b/i;

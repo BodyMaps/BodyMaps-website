@@ -365,7 +365,7 @@ function CaseMeshViewer({ caseId, checkState, loading, opacity, crosshairMm, cus
   const seeThrough = (organ: { id: number; name: string }) => ivory(organ) || looks[organ.id] === "shell";
   const shows = (id: number) => !!checkState[id] && looks[id] !== "hidden";
   const opacityOf = (organ: { id: number; name: string }) =>
-    (opacity / 100) * (ivory(organ) ? 0.35 : looks[organ.id] === "shell" ? 0.22 : 1);
+    (opacity / 100) * (ivory(organ) ? 0.6 : looks[organ.id] === "shell" ? 0.22 : 1);
   const liveOrgans = useMemo(() => {
     const bakedIds = new Set(organs.map(organ => organ.id));
     // Imported classes may already have complete meshes in the manifest. Only
@@ -485,6 +485,7 @@ function CaseMeshViewer({ caseId, checkState, loading, opacity, crosshairMm, cus
                         opacity={opacityOf(organ)}
                         color={colorOf(organ)}
                         shell={seeThrough(organ)}
+                        behind={ivory(organ)}
                       />
                     );
                   }
@@ -502,6 +503,7 @@ function CaseMeshViewer({ caseId, checkState, loading, opacity, crosshairMm, cus
                           opacity={opacityOf(organ)}
                           color={colorOf(organ)}
                           shell={seeThrough(organ)}
+                          behind={ivory(organ)}
                           onLoaded={onLoaded}
                         />
                       </Suspense>

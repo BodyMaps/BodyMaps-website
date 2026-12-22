@@ -10,8 +10,8 @@ const looksByName = (view: Parameters<typeof partLooks>[0], list = parts) => {
 
 describe("3D focus views", () => {
 	it("knows which parts are bone", () => {
-		expect(["Left Rib 10", "Vertebra L1", "Sternum", "Right Hip"].every(isBone)).toBe(true);
-		expect(["Liver", "Costal Cartilages", "Brachiocephalic Trunk", "Right Hippocampus"].some(isBone)).toBe(false);
+		expect(["Left Rib 10", "Vertebra L1", "Sternum", "Right Hip", "Costal Cartilages"].every(isBone)).toBe(true);
+		expect(["Liver", "Brachiocephalic Trunk", "Right Hippocampus"].some(isBone)).toBe(false);
 	});
 
 	it("leaves every structure as it is in All", () => {

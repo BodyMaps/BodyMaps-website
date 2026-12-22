@@ -12,6 +12,8 @@ type OrganMeshProps = {
   color?: Color;
   // A shell is drawn over what it contains without hiding it, even when everything is see-through.
   shell?: boolean;
+  // Drawn before everything else, so it never paints over another structure.
+  behind?: boolean;
   onLoaded?: (id: number) => void;
 };
 
@@ -22,6 +24,7 @@ type PackedOrganMeshProps = {
   opacity?: number;
   color?: Color;
   shell?: boolean;
+  behind?: boolean;
 };
 
 export const rgbToHex = (r: number, g: number, b: number, _a: number) =>
@@ -87,7 +90,7 @@ function useOrganMaterials(
   }, [organId, opacity, color, shell]);
 }
 
-export function OrganMesh({ organ, visible, opacity = 1, color, shell, onLoaded }: OrganMeshProps) {
+export function OrganMesh({ organ, visible, opacity = 1, color, shell, behind, onLoaded }: OrganMeshProps) {
   const gltf = useGLTF(organ.url);
   const object = useMemo(() => {
     return gltf.scene.clone(true);
@@ -99,7 +102,7 @@ export function OrganMesh({ organ, visible, opacity = 1, color, shell, onLoaded 
     onLoaded?.(organ.id);
   }, [object, organ.id, onLoaded]);
 
-  return <primitive object={object} visible={visible} />;
+  return <primitive object={object} visible={visible} renderOrder={behind ? -1 : 0} />;
 }
 
 /**
@@ -107,7 +110,7 @@ export function OrganMesh({ organ, visible, opacity = 1, color, shell, onLoaded 
  * Avoids scene.clone(true) because the decoded THREE.Group is exclusively owned
  * by this CaseMeshViewer instance and disposed when the case unmounts.
  */
-export function PackedOrganMesh({ organ, scene, visible, opacity = 1, color, shell }: PackedOrganMeshProps) {
+export function PackedOrganMesh({ organ, scene, visible, opacity = 1, color, shell, behind }: PackedOrganMeshProps) {
   useOrganMaterials(scene, organ.id, opacity, color, shell);
-  return <primitive object={scene} visible={visible} />;
+  return <primitive object={scene} visible={visible} renderOrder={behind ? -1 : 0} />;
 }
