@@ -1,12 +1,9 @@
+import { INTERACTIVE_TIMEOUT_MS } from "./interactiveTimeout";
 import { useState, useCallback, useRef, useEffect, useLayoutEffect, type MouseEvent } from "react";
 type Point3 = [number, number, number];
 import { canvasPointToWorld, worldToVisiblePaneCanvas, buildLassoCroppedMask, buildScribbleCroppedMask, submitInteractiveSegmentPrompt, releaseInteractivePromptSession, PromptSessionLostError, snapWorldToVoxelGrid, getVoxelCanvasDelta, isWorldPointInSegmentation, getSegmentationSpacing, type CinePane } from "../CornerstoneNifti2";
 import { boxSamplesTouchGrid, hasThickSliceSpacing } from "./promptGrid";
 
-// Backend nnInteractive inference may take up to five minutes, especially on
-// first use while the volume is uploaded. Keep the client deadline slightly
-// longer so the browser does not abandon a valid in-flight model request.
-const HOOK_INTERACTIVE_TIMEOUT_MS = 6 * 60 * 1000;
 function _isAbortErrorHook(e: unknown): boolean {
   return e instanceof DOMException && e.name === "AbortError" || (e as any)?.name === "AbortError";
 }
@@ -179,7 +176,7 @@ export function useInteractivePromptTool({
 		setStatusMessage(null);
 		const controller = new AbortController();
 		abortRef.current = controller;
-		const tid = setTimeout(() => controller.abort(), HOOK_INTERACTIVE_TIMEOUT_MS);
+		const tid = setTimeout(() => controller.abort(), INTERACTIVE_TIMEOUT_MS);
 		// Race the inner queue (Cornerstone handles its own AbortController/timeout), but hook timeout still surfaces actionable error if hung.
 		const timeoutPromise = new Promise<never>((_, reject) => {
 			controller.signal.addEventListener("abort", () => reject(new DOMException("Request timed out", "AbortError")), { once: true });

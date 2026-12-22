@@ -102,6 +102,30 @@ describe("edit events name the class the edit changed", () => {
 		})));
 	}
 
+	it("allows a slow interactive response but aborts a stalled fetch after six minutes", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		try {
+			const run = (signal?: AbortSignal) => submitInteractiveSegmentPrompt("http://api.test", 21, A, {
+				pointLps: [0, 0, 0],
+			}, "low", A, signal);
+			vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
+				vi.advanceTimersByTime(60_001);
+				init.signal!.throwIfAborted();
+				return new Response(gzipSync(makeNifti([1, 2])));
+			}));
+			expect((await run(new AbortController().signal)).changed).toBe(2);
+			vi.mocked(fetch).mockImplementationOnce(async (_url, init) => {
+				vi.advanceTimersByTime(360_000);
+				init!.signal!.throwIfAborted();
+				throw new Error("Request was still active");
+			});
+			await expect(run()).rejects.toThrow(/timed out/);
+			expect(events).toEqual([A]);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("reports the prompt's class on its undo and redo after the active class changed", async () => {
 		stubModel([1, 2, 3]);
 		setActiveEditSegment(A);
