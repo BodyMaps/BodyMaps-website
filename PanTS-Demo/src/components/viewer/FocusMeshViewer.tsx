@@ -1,0 +1,219 @@
+/**
+ * Opt-in 3D view (?view3d=new) for scans with very many structures. Every part is loaded and shown; what you are
+ * studying is solid, its surroundings are faint, and a see-through window opens in front of it as you turn.
+ */
+import { useEffect, useMemo, useRef, useState } from "react";
+import { modesFor, SYSTEMS, type DrawMode, type SystemKey, type ViewName } from "../../helpers/viewer/anatomySystems";
+import { createFocusScene, type FocusScene } from "../../helpers/viewer/focusScene";
+import { parseGlbArrayBuffer, streamMeshPack } from "../../helpers/viewer/meshPackLoader";
+import type { MeshManifest, OrganMeshInfo } from "../../types";
+import "./FocusMeshViewer.css";
+
+type Props = {
+	caseId: string;
+	checkState: boolean[];
+	opacity: number;
+	loadManifest: (caseId: string) => Promise<MeshManifest>;
+};
+
+type Listed = { id: number; name: string; system: SystemKey };
+
+const VIEWS: { key: ViewName; label: string }[] = [
+	{ key: "tumour", label: "Tumour" },
+	{ key: "organs", label: "Organs" },
+	{ key: "all", label: "Everything" },
+];
+
+export default function FocusMeshViewer({ caseId, checkState, opacity, loadManifest }: Props) {
+	const hostRef = useRef<HTMLDivElement>(null);
+	const sceneRef = useRef<FocusScene | null>(null);
+	const [total, setTotal] = useState(0);
+	const [listed, setListed] = useState<Listed[]>([]);
+	const [failed, setFailed] = useState(false);
+	const [view, setView] = useState<ViewName>("tumour");
+	const [modes, setModes] = useState(() => modesFor("tumour"));
+	const [focusedId, setFocusedId] = useState<number | null>(null);
+	const [seeThrough, setSeeThrough] = useState(true);
+	const [spread, setSpread] = useState(0);
+	const [drawer, setDrawer] = useState(false);
+	const [query, setQuery] = useState("");
+	const [openSystem, setOpenSystem] = useState<SystemKey | null>(null);
+	const [tip, setTip] = useState<{ name: string; x: number; y: number } | null>(null);
+
+	useEffect(() => {
+		const host = hostRef.current;
+		if (!host) return;
+		const controller = new AbortController();
+		let scene: FocusScene;
+		try {
+			scene = createFocusScene(host);
+		} catch (error) {
+			console.error("Failed to start the 3D view", error);
+			setFailed(true);
+			return;
+		}
+		sceneRef.current = scene;
+		setListed([]);
+		setFocusedId(null);
+		let pending: Listed[] = [];
+		let timer: ReturnType<typeof setTimeout> | null = null;
+		const flush = () => {
+			timer = null;
+			if (controller.signal.aborted || !pending.length) return;
+			const batch = pending;
+			pending = [];
+			setListed((current) => [...current, ...batch]);
+		};
+		const adding: Promise<void>[] = [];
+		const add = (organ: OrganMeshInfo, group: Parameters<FocusScene["add"]>[1]) => {
+			if (controller.signal.aborted) return;
+			adding.push(scene.add(organ, group).then((part) => {
+				if (!part || controller.signal.aborted) return;
+				pending.push({ id: part.id, name: part.name, system: part.system });
+				timer ??= setTimeout(flush, 250);
+			}).catch((error: unknown) => console.error(`Failed to prepare ${organ.name}`, error)));
+		};
+		const single = async (organ: OrganMeshInfo) => {
+			try {
+				const response = await fetch(organ.url, { signal: controller.signal, credentials: "same-origin" });
+				if (!response.ok) throw new Error(`HTTP ${response.status}`);
+				add(organ, await parseGlbArrayBuffer(await response.arrayBuffer()));
+			} catch (error) {
+				if (!controller.signal.aborted) console.error(`Failed to load ${organ.name}`, error);
+			}
+		};
+		const load = async () => {
+			const manifest = await loadManifest(caseId);
+			if (controller.signal.aborted) return;
+			setTotal(manifest.organs.length);
+			const byId = new Map(manifest.organs.map((organ) => [organ.id, organ]));
+			let rest = manifest.organs;
+			if (manifest.meshPack?.shards?.length) {
+				const fallback: OrganMeshInfo[] = [];
+				await streamMeshPack(manifest.meshPack, {
+					signal: controller.signal,
+					onOrganDecoded: (id, group) => {
+						const organ = byId.get(id);
+						if (organ) add(organ, group);
+					},
+					onFallbackOrgans: (ids) => fallback.push(...ids.flatMap((id) => byId.get(id) ?? [])),
+				});
+				rest = fallback;
+			}
+			const queue = [...rest];
+			await Promise.all([0, 1].map(async () => {
+				while (queue.length && !controller.signal.aborted) await single(queue.shift()!);
+			}));
+		};
+		load().catch((error: unknown) => {
+			if (controller.signal.aborted) return;
+			console.error("Failed to load 3D segmentation", error);
+			setFailed(true);
+		});
+		return () => {
+			controller.abort();
+			if (timer) clearTimeout(timer);
+			scene.dispose();
+			sceneRef.current = null;
+		};
+	}, [caseId, loadManifest]);
+
+	const tumourId = useMemo(() => listed.find((part) => part.system === "tumour")?.id ?? null, [listed]);
+	const targetId = focusedId ?? (view === "tumour" ? tumourId : null);
+
+	useEffect(() => {
+		sceneRef.current?.update({
+			modes, targetId, focusedId, window: seeThrough, spread, opacity: opacity / 100,
+			hidden: (id) => checkState[id] === false,
+		});
+	}, [listed, modes, targetId, focusedId, seeThrough, spread, opacity, checkState]);
+
+	const chooseView = (next: ViewName) => {
+		setView(next);
+		setModes(modesFor(next));
+		setFocusedId(null);
+	};
+	const toggle = (id: number) => setFocusedId((current) => (current === id ? null : id));
+
+	// A click (not a drag) picks a part; hovering names it.
+	const down = useRef<[number, number] | null>(null);
+	const hoverFrame = useRef(0);
+	useEffect(() => () => cancelAnimationFrame(hoverFrame.current), []);
+
+	const wanted = query.trim().toLowerCase();
+
+	return (
+		<div className="focus3d">
+			<div
+				ref={hostRef}
+				style={{ width: "100%", height: "100%" }}
+				onPointerDown={(event) => { down.current = [event.clientX, event.clientY]; }}
+				onPointerUp={(event) => {
+					if (!down.current || Math.hypot(event.clientX - down.current[0], event.clientY - down.current[1]) > 4) return;
+					const part = sceneRef.current?.pick(event);
+					setFocusedId(part ? part.id : null);
+				}}
+				onPointerMove={(event) => {
+					if (event.buttons || hoverFrame.current) return;
+					const { clientX, clientY } = event;
+					hoverFrame.current = requestAnimationFrame(() => {
+						hoverFrame.current = 0;
+						const part = sceneRef.current?.pick({ clientX, clientY });
+						setTip(part ? { name: part.name, x: clientX + 14, y: clientY + 10 } : null);
+					});
+				}}
+				onPointerLeave={() => setTip(null)}
+			/>
+			<div className="focus3d__bar">
+				{VIEWS.map(({ key, label }) => (
+					<button key={key} type="button" aria-pressed={view === key} onClick={() => chooseView(key)}>{label}</button>
+				))}
+				<button type="button" aria-pressed={seeThrough} onClick={() => setSeeThrough((on) => !on)}>See-through</button>
+				<button type="button" aria-pressed={drawer} onClick={() => setDrawer((open) => !open)}>Parts</button>
+				<span className="focus3d__status" role="status">
+					{failed ? "3D structures unavailable." : `${listed.length} of ${total} parts loaded`}
+				</span>
+			</div>
+			{drawer && (
+				<div className="focus3d__drawer">
+					<input type="search" placeholder="Find a part…" value={query} onChange={(event) => setQuery(event.target.value)} />
+					{SYSTEMS.map((system) => {
+						const mine = listed.filter((part) => part.system === system.key);
+						if (!mine.length) return null;
+						const shown = mine.filter((part) => !wanted || part.name.toLowerCase().includes(wanted));
+						const expanded = wanted ? shown.length > 0 : openSystem === system.key;
+						return (
+							<div key={system.key}>
+								<div className="focus3d__row">
+									<span className="focus3d__dot" style={{ background: system.color }} />
+									<button type="button" className="focus3d__name" aria-expanded={expanded}
+										onClick={() => setOpenSystem((current) => (current === system.key ? null : system.key))}>
+										{system.label} ({mine.length})
+									</button>
+									<span className="focus3d__seg">
+										{(["solid", "glass", "off"] as DrawMode[]).map((mode) => (
+											<button key={mode} type="button" aria-pressed={modes[system.key] === mode}
+												onClick={() => setModes((current) => ({ ...current, [system.key]: mode }))}>
+												{mode === "solid" ? "Solid" : mode === "glass" ? "Glass" : "Off"}
+											</button>
+										))}
+									</span>
+								</div>
+								{expanded && shown.sort((a, b) => a.name.localeCompare(b.name)).map((part) => (
+									<button key={part.id} type="button" className="focus3d__part" aria-pressed={focusedId === part.id} onClick={() => toggle(part.id)}>
+										{part.name}
+									</button>
+								))}
+							</div>
+						);
+					})}
+					<label className="focus3d__slider">
+						Spread apart
+						<input type="range" min={0} max={100} value={spread * 100} onChange={(event) => setSpread(Number(event.target.value) / 100)} />
+					</label>
+				</div>
+			)}
+			{tip && <div className="focus3d__tip" style={{ left: tip.x, top: tip.y }}>{tip.name}</div>}
+		</div>
+	);
+}

@@ -1,7 +1,7 @@
 import { Bounds, OrbitControls, useBounds, useGLTF } from "@react-three/drei";
 import { Canvas, useThree } from "@react-three/fiber";
 import { registerMeshRoot } from "../../helpers/viewer/meshCapture";
-import { Component, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { Component, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Box3, Group, Object3D, Vector3 } from "three";
 import { APP_CONSTANTS } from "../../helpers/constants";
 import { cornerstoneLpsMmToThree, type Vec3 } from "../../helpers/utils";
@@ -15,6 +15,13 @@ import type { CheckBoxData } from "../../types";
 import ErrorBoundary from "../ErrorBoundary";
 import { IconCube } from "@tabler/icons-react";
 import "./MeshViewer.css";
+
+// Loaded only when asked for, so the default viewer's code and behaviour are unchanged.
+const FocusMeshViewer = lazy(() => import("./FocusMeshViewer"));
+
+function isFocusViewAsked(): boolean {
+  return typeof window !== "undefined" && new URLSearchParams(window.location.search).get("view3d") === "new";
+}
 
 type MeshLoadState = "queued" | "loading" | "loaded" | "failed";
 const MAX_CONCURRENT_MESH_LOADS = 2;
@@ -183,6 +190,13 @@ export async function fetchMeshManifest(caseId: string, isSession = false): Prom
 
 export function SegmentationMeshViewer(props: SegmentationMeshViewerProps) {
   // A case switch disposes its statuses, error boundaries, and pending callbacks.
+  if (isFocusViewAsked() && !props.isSession && !props.loading) {
+    return (
+      <Suspense fallback={<div role="status">Loading 3D segmentation...</div>}>
+        <FocusMeshViewer caseId={props.caseId} checkState={props.checkState} opacity={props.opacity} loadManifest={fetchMeshManifest} />
+      </Suspense>
+    );
+  }
   return <CaseMeshViewer key={`${props.isSession ? "session" : "case"}:${props.caseId}`} {...props} />;
 }
 
