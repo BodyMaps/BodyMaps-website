@@ -15,6 +15,7 @@ from services import advanced_analysis, nninteractive_predictor, role_store
 def prompt_client(tmp_path, monkeypatch):
     current = {"id": "account-a"}
     monkeypatch.setattr(routes, "current_user", lambda: current.copy())
+    monkeypatch.setattr("api.auth.current_user", lambda: current.copy())
 
     image = nib.Nifti1Image(np.zeros((2, 2, 2), dtype=np.float32), np.eye(4))
     ct_path = tmp_path / "ct.nii.gz"

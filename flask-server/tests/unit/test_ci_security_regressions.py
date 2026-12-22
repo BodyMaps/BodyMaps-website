@@ -771,12 +771,12 @@ def test_a_discard_left_for_a_finalize_whose_worker_died_is_reaped_by_the_sweep(
     assert (status, response.get_json()) == (200, {"status": "discarding"})
     assert (finalized / ".discarded").exists()
 
-    monkeypatch.setattr(api_routes, "_last_upload_sweep", 0.0)
+    monkeypatch.setattr(api_routes, "_last_upload_sweep", float("-inf"))
     sweep()
     assert (finalized / ".discarded").exists()  # the lock is not yet stale
 
     _age(staging / ".finalizing", 2 * 60 * 60)
-    monkeypatch.setattr(api_routes, "_last_upload_sweep", 0.0)
+    monkeypatch.setattr(api_routes, "_last_upload_sweep", float("-inf"))
     sweep()
 
     assert not finalized.exists()

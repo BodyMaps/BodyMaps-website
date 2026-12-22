@@ -63,7 +63,7 @@ ROUTE_PATTERNS = frozenset({
     "/upload", "/compare", "/compare-viewer", "/team", "/contact", "/signup",
     "/reset-password",
     "/account", "/account/plan", "/account/history", "/account/privacy",
-    "/account/analytics", "/account/people",
+    "/account/analytics", "/account/people", "/account/projects",
     "/terms", "/privacy",
 })
 

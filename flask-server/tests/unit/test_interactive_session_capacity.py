@@ -171,6 +171,7 @@ def test_idle_reaper_does_not_close_a_session_while_its_request_is_running(monke
 
 
 def test_expired_remote_lease_retries_from_the_supplied_current_mask(monkeypatch):
+    pytest.importorskip("nnInteractive")  # not installed in CI
     import nnInteractive.inference.remote.remote_session as remote_module
 
     class FakeRemote:
