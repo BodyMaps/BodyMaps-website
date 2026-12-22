@@ -6,7 +6,7 @@ import type { Color } from "@cornerstonejs/core/types";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { segmentation_category_colors } from "../../helpers/constants";
 import { cornerstoneLpsMmToThree, type Vec3 } from "../../helpers/utils";
-import { modesFor, SYSTEMS, type DrawMode, type SystemKey, type ViewName } from "../../helpers/viewer/anatomySystems";
+import { modesFor, type SystemKey, type ViewName } from "../../helpers/viewer/anatomySystems";
 import { createFocusScene, type FocusScene } from "../../helpers/viewer/focusScene";
 import { parseGlbArrayBuffer, streamMeshPack } from "../../helpers/viewer/meshPackLoader";
 import type { MeshManifest, OrganMeshInfo } from "../../types";
@@ -22,7 +22,7 @@ type Props = {
 	labelColorMap?: { [key: number]: Color };
 };
 
-type Listed = { id: number; name: string; system: SystemKey; color: string };
+type Listed = { id: number; system: SystemKey };
 
 const VIEWS: { key: ViewName; label: string }[] = [
 	{ key: "tumour", label: "Tumour" },
@@ -37,15 +37,10 @@ export default function FocusMeshViewer({ caseId, checkState, opacity, loadManif
 	const [listed, setListed] = useState<Listed[]>([]);
 	const [failed, setFailed] = useState(false);
 	const [view, setView] = useState<ViewName>("tumour");
-	const [modes, setModes] = useState(() => modesFor("tumour"));
 	const [focusedId, setFocusedId] = useState<number | null>(null);
 	const [center, setCenter] = useState<Vec3 | null>(null);
 	const colorsRef = useRef(labelColorMap);
 	colorsRef.current = labelColorMap;
-	const [spread, setSpread] = useState(0);
-	const [drawer, setDrawer] = useState(false);
-	const [query, setQuery] = useState("");
-	const [openSystem, setOpenSystem] = useState<SystemKey | null>(null);
 	const [tip, setTip] = useState<{ name: string; x: number; y: number } | null>(null);
 
 	useEffect(() => {
@@ -79,7 +74,7 @@ export default function FocusMeshViewer({ caseId, checkState, opacity, loadManif
 			const rgba = colorsRef.current?.[organ.id] ?? segmentation_category_colors[organ.id] ?? [200, 200, 200, 255];
 			adding.push(scene.add(organ, group, rgbToHex(...(rgba as [number, number, number, number]))).then((part) => {
 				if (!part || controller.signal.aborted) return;
-				pending.push({ id: part.id, name: part.name, system: part.system, color: part.color });
+				pending.push({ id: part.id, system: part.system });
 				timer ??= setTimeout(flush, 250);
 			}).catch((error: unknown) => console.error(`Failed to prepare ${organ.name}`, error)));
 		};
@@ -131,28 +126,25 @@ export default function FocusMeshViewer({ caseId, checkState, opacity, loadManif
 
 	const tumourId = useMemo(() => listed.find((part) => part.system === "tumour")?.id ?? null, [listed]);
 	const targetId = focusedId ?? (view === "tumour" ? tumourId : null);
+	const modes = useMemo(() => modesFor(view), [view]);
 
 	useEffect(() => {
 		sceneRef.current?.update({
-			modes, targetId, focusedId, spread, opacity: opacity / 100,
+			modes, targetId, opacity: opacity / 100,
 			crosshair: center && crosshairMm ? cornerstoneLpsMmToThree(crosshairMm, center) : null,
 			hidden: (id) => checkState[id] === false,
 		});
-	}, [listed, modes, targetId, focusedId, spread, opacity, checkState, center, crosshairMm]);
+	}, [listed, modes, targetId, opacity, checkState, center, crosshairMm]);
 
 	const chooseView = (next: ViewName) => {
 		setView(next);
-		setModes(modesFor(next));
 		setFocusedId(null);
 	};
-	const toggle = (id: number) => setFocusedId((current) => (current === id ? null : id));
 
 	// A click (not a drag) picks a part; hovering names it.
 	const down = useRef<[number, number] | null>(null);
 	const hoverFrame = useRef(0);
 	useEffect(() => () => cancelAnimationFrame(hoverFrame.current), []);
-
-	const wanted = query.trim().toLowerCase();
 
 	return (
 		<div className="focus3d">
@@ -182,52 +174,10 @@ export default function FocusMeshViewer({ caseId, checkState, opacity, loadManif
 						<button key={key} type="button" className={`vp-3dbar__btn ${view === key ? "is-active" : ""}`} aria-pressed={view === key} onClick={() => chooseView(key)}>{label}</button>
 					))}
 				</div>
-				<div className="vp-3dbar__presets">
-					<button type="button" className={`vp-3dbar__btn ${drawer ? "is-active" : ""}`} aria-pressed={drawer} onClick={() => setDrawer((open) => !open)}>Parts</button>
-				</div>
 			</div>
 			<div className="mesh-viewer-status">
 				<span role="status">{failed ? "3D structures unavailable." : `${listed.length} of ${total} meshes loaded.`}</span>
 			</div>
-			{drawer && (
-				<div className="focus3d__drawer">
-					<input type="search" placeholder="Find a part…" value={query} onChange={(event) => setQuery(event.target.value)} />
-					{SYSTEMS.map((system) => {
-						const mine = listed.filter((part) => part.system === system.key);
-						if (!mine.length) return null;
-						const shown = mine.filter((part) => !wanted || part.name.toLowerCase().includes(wanted));
-						const expanded = wanted ? shown.length > 0 : openSystem === system.key;
-						return (
-							<div key={system.key}>
-								<div className="focus3d__row">
-									<button type="button" className="focus3d__name" aria-expanded={expanded}
-										onClick={() => setOpenSystem((current) => (current === system.key ? null : system.key))}>
-										{system.label} <span className="focus3d__count">{mine.length}</span>
-									</button>
-									<span className="focus3d__seg">
-										{(["solid", "glass", "off"] as DrawMode[]).map((mode) => (
-											<button key={mode} type="button" aria-pressed={modes[system.key] === mode}
-												onClick={() => setModes((current) => ({ ...current, [system.key]: mode }))}>
-												{mode === "solid" ? "Solid" : mode === "glass" ? "Faint" : "Off"}
-											</button>
-										))}
-									</span>
-								</div>
-								{expanded && shown.sort((a, b) => a.name.localeCompare(b.name)).map((part) => (
-									<button key={part.id} type="button" className="focus3d__part" aria-pressed={focusedId === part.id} onClick={() => toggle(part.id)}>
-										<span className="focus3d__dot" style={{ background: part.color }} />
-										{part.name}
-									</button>
-								))}
-							</div>
-						);
-					})}
-					<label className="focus3d__slider">
-						Spread apart
-						<input type="range" min={0} max={100} value={spread * 100} onChange={(event) => setSpread(Number(event.target.value) / 100)} />
-					</label>
-				</div>
-			)}
 			{tip && <div className="focus3d__tip" style={{ left: tip.x, top: tip.y }}>{tip.name}</div>}
 		</div>
 	);

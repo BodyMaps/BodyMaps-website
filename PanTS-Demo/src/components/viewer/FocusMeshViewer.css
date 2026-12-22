@@ -3,19 +3,4 @@
 .focus3d canvas { display: block; }
 .focus3d .focus3d__bar { top: 10px; bottom: auto; flex-wrap: nowrap; }
 .focus3d .vp-3dbar__modes { display: flex; gap: 2px; }
-.focus3d__drawer { position: absolute; top: 50px; left: 10px; bottom: 54px; width: 244px; overflow: auto; padding: 10px; background: rgba(14, 15, 18, 0.86); backdrop-filter: blur(10px); border: 1px solid var(--vp-border); border-radius: 12px; font-size: 11.5px; }
-.focus3d__drawer input[type="search"] { width: 100%; box-sizing: border-box; background: transparent; border: 1px solid var(--vp-border); border-radius: 999px; color: inherit; font: inherit; padding: 5px 10px; }
-.focus3d__row { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-top: 8px; }
-.focus3d button.focus3d__name, .focus3d button.focus3d__part, .focus3d__seg button { background: none; border: 1px solid transparent; color: var(--vp-text-dim); font: inherit; cursor: pointer; }
-.focus3d button.focus3d__name { color: var(--vp-text); font-weight: 600; padding: 2px 0; text-align: left; }
-.focus3d__count { color: var(--vp-text-faint); font-weight: 400; }
-.focus3d__seg { display: flex; flex-shrink: 0; }
-.focus3d__seg button { border-radius: 999px; padding: 2px 7px; font-size: 10.5px; font-weight: 600; }
-.focus3d__seg button[aria-pressed="true"] { background: #ffffff; color: #08090b; }
-.focus3d button.focus3d__part { display: flex; align-items: center; gap: 7px; width: 100%; text-align: left; padding: 2px 8px; border-radius: 999px; }
-.focus3d button.focus3d__part:hover { color: var(--vp-text); }
-.focus3d button.focus3d__part[aria-pressed="true"] { background: #ffffff; color: #08090b; }
-.focus3d__dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
-.focus3d__slider { display: block; margin-top: 12px; color: var(--vp-text-dim); }
-.focus3d__slider input { width: 100%; accent-color: #ffffff; }
 .focus3d__tip { position: fixed; z-index: 1000; pointer-events: none; white-space: nowrap; background: rgb(15 17 21 / 92%); color: #e4e6eb; border-radius: 8px; padding: 4px 9px; font-size: 12px; }

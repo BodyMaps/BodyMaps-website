@@ -16,15 +16,12 @@ export type Part = {
 	mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
 	solid: THREE.MeshStandardMaterial;
 	faint: THREE.MeshStandardMaterial;
-	center: THREE.Vector3;
 };
 
 export type SceneState = {
 	modes: Record<SystemKey, DrawMode>;
 	targetId: number | null;
-	focusedId: number | null;
 	crosshair: [number, number, number] | null;
-	spread: number;
 	opacity: number;
 	hidden: (id: number) => boolean;
 };
@@ -110,7 +107,6 @@ export function createFocusScene(host: HTMLElement) {
 		scene.add(mesh);
 		const part: Part = {
 			id: organ.id, name: organ.name, system, color, mesh, solid, faint,
-			center: geometry.boundingBox!.getCenter(new THREE.Vector3()),
 		};
 		parts.set(organ.id, part);
 		return part;
@@ -124,7 +120,6 @@ export function createFocusScene(host: HTMLElement) {
 			const mode = next.modes[part.system];
 			part.mesh.visible = mode !== "off" && !next.hidden(part.id);
 			part.mesh.material = part.id === next.targetId || mode === "solid" ? part.solid : part.faint;
-			part.mesh.position.copy(part.center).sub(middle).multiplyScalar(next.spread * 1.6);
 			const transparent = next.opacity < 1;
 			if (part.solid.transparent !== transparent) {
 				part.solid.transparent = transparent;
