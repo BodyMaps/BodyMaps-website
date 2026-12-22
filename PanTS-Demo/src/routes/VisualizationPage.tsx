@@ -1761,7 +1761,7 @@ function VisualizationPage({ liveRoom, soloChallenge, quizPractice }: Visualizat
 	// 3D pane rendering mode: organ meshes (dataset cases) or shaded GPU volume
 	// rendering of the CT itself (the only 3D option for local DICOM).
 	const [threeDMode, setThreeDMode] = useState<"mesh" | "volume">(noSeg ? "volume" : "mesh");
-	const [focusView, setFocusView] = useState<ViewName>("tumour");
+	const [focusView, setFocusView] = useState<ViewName>("all");
 	const [volumePreset, setVolumePreset] = useState<string>(VOLUME_3D_PRESETS[0].name);
 	const volumePresetModalityRef = useRef<string | undefined>(undefined);
 	// CT presets by default; swapped for the MR set when a local DICOM turns out to be MR.

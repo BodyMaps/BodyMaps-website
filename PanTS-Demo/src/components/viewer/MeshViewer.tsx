@@ -356,7 +356,7 @@ function CaseMeshViewer({ caseId, checkState, loading, opacity, crosshairMm, cus
   const organs = useMemo(() => manifest?.organs ?? [], [manifest]);
   // Without the opt-in this is empty, and every structure draws exactly as before.
   const looks = useMemo(
-    () => (isFocusViewAsked() && !isSession ? partLooks(focusView ?? "tumour", organs) : {}),
+    () => (isFocusViewAsked() && !isSession ? partLooks(focusView ?? "all", organs) : {}),
     [focusView, organs, isSession],
   );
   // With the opt-in, bones are one see-through ivory, so the skeleton frames the organs without hiding them.
@@ -364,8 +364,10 @@ function CaseMeshViewer({ caseId, checkState, loading, opacity, crosshairMm, cus
   const colorOf = (organ: { id: number; name: string }) => (ivory(organ) ? BONE_COLOR : labelColorMap[organ.id]);
   const seeThrough = (organ: { id: number; name: string }) => ivory(organ) || looks[organ.id] === "shell";
   const shows = (id: number) => !!checkState[id] && looks[id] !== "hidden";
+  // With the opt-in the slider's starting position is already solid: half see-through organs read as running into each other.
+  const strength = isFocusViewAsked() ? Math.min(1, opacity / (APP_CONSTANTS.DEFAULT_SEGMENTATION_OPACITY * 100)) : opacity / 100;
   const opacityOf = (organ: { id: number; name: string }) =>
-    (opacity / 100) * (ivory(organ) ? 0.3 : looks[organ.id] === "shell" ? 0.22 : 1);
+    strength * (ivory(organ) ? 0.3 : looks[organ.id] === "shell" ? 0.22 : 1);
   const liveOrgans = useMemo(() => {
     const bakedIds = new Set(organs.map(organ => organ.id));
     // Imported classes may already have complete meshes in the manifest. Only
