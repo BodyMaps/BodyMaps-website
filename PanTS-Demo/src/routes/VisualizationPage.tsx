@@ -1,3 +1,4 @@
+import MaskReview, { useMaskReview } from "../components/segmentation/MaskReview";
 import { getEnabledElement } from "@cornerstonejs/core";
 import type { RenderingEngine } from "@cornerstonejs/core";
 import type { Color, ColorLUT } from "@cornerstonejs/core/types";
@@ -1557,7 +1558,9 @@ function VisualizationPage({ liveRoom, soloChallenge, quizPractice }: Visualizat
 		};
 	}, []);
 	const effectiveAiNegative = shiftHeld ? !aiNegative : aiNegative;
+	const { review, requestReview } = useMaskReview(JSON.stringify([caseId, sessionId, activeSegment, hdReady]));
 	const pointSegment = useInteractivePromptTool({
+		review: requestReview,
 		enabled: activeToolbarTool === "pointSegment" && !promptToolBusy,
 		mode: "point",
 		apiBase: API_BASE,
@@ -1569,6 +1572,7 @@ function VisualizationPage({ liveRoom, soloChallenge, quizPractice }: Visualizat
 		onBusyChange: setPromptToolBusy,
 	});
 	const boxSegment = useInteractivePromptTool({
+		review: requestReview,
 		enabled: activeToolbarTool === "boxSegment" && !promptToolBusy,
 		mode: "box",
 		apiBase: API_BASE,
@@ -1580,6 +1584,7 @@ function VisualizationPage({ liveRoom, soloChallenge, quizPractice }: Visualizat
 		onBusyChange: setPromptToolBusy,
 	});
 	const lassoSegment = useInteractivePromptTool({
+		review: requestReview,
 		enabled: activeToolbarTool === "lassoSegment" && !promptToolBusy,
 		mode: "lasso",
 		apiBase: API_BASE,
@@ -1591,6 +1596,7 @@ function VisualizationPage({ liveRoom, soloChallenge, quizPractice }: Visualizat
 		onBusyChange: setPromptToolBusy,
 	});
 	const scribbleSegment = useInteractivePromptTool({
+		review: requestReview,
 		enabled: activeToolbarTool === "scribbleSegment" && !promptToolBusy,
 		mode: "scribble",
 		apiBase: API_BASE,
@@ -1659,7 +1665,7 @@ function VisualizationPage({ liveRoom, soloChallenge, quizPractice }: Visualizat
 	const handleAiAbort = useCallback(() => {
 		AI_PROMPT_TOOLS.forEach((s) => s.cancel());
 	}, []);
-	const handleRefineWithModel = useCallback(async (signal: AbortSignal) => {
+	const handleRefineWithModel = useCallback(async (signal: AbortSignal, onReview: () => void) => {
 		const targetCase = caseId || sessionId;
 		if (promptToolBusy) throw new Error("The model is already working on another interaction.");
 		if (activeSegment == null) throw new Error("Pick a structure to refine first.");
@@ -1669,7 +1675,8 @@ function VisualizationPage({ liveRoom, soloChallenge, quizPractice }: Visualizat
 		setPromptToolBusy(true);
 		try {
 			const changed = await refineClassWithModel(
-				API_BASE, targetCase, activeSegment, hdReady ? "full" : "low", signal,
+				API_BASE, targetCase, activeSegment, hdReady ? "full" : "low",
+				(preview, abort) => { onReview(); return requestReview(preview, abort); }, signal,
 			);
 			if (changed > 0) {
 				sessionRef.current?.log("edit", `Refined selected structure with nnInteractive (${changed.toLocaleString()} voxels)`, 2000);
@@ -1678,7 +1685,7 @@ function VisualizationPage({ liveRoom, soloChallenge, quizPractice }: Visualizat
 		} finally {
 			setPromptToolBusy(false);
 		}
-	}, [caseId, sessionId, promptToolBusy, activeSegment, isLocalNifti, isDicom, hdReady]);
+	}, [caseId, sessionId, promptToolBusy, activeSegment, isLocalNifti, isDicom, hdReady, requestReview]);
 	// Esc while a run is up stops the run. The handler above deliberately stands
 	// down while `promptToolBusy` (it must not deselect the tool mid-request),
 	// which used to leave that whole window with no keyboard way out at all.
@@ -5913,7 +5920,9 @@ const aiAvailableOrgans = useMemo(() => {
 			    GuidedStepModal ("No change" / failure details) until acknowledged.
 			    Rendered once globally (not per-pane, since a point-prompt submit
 			    doesn't stay anchored to one pane the way a box-drag does). */}
-			{promptToolBusy && (() => {
+			{review && <MaskReview {...review}
+				label={toolbarStructures.find(item => item.id === review.preview.segment)?.label ?? `Structure ${review.preview.segment}`} />}
+			{promptToolBusy && !review && (() => {
 				// Plain-English tool name from the same TOOL_INFO table the ribbon and
 				// its flyouts use, not TOOL_DEFS' internal label — the pill used to
 				// read "AI Click to segment…" while the menu that started it said
