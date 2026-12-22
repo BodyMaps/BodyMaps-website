@@ -508,6 +508,14 @@
   border-left: 1px solid var(--vp-border);
 }
 
+/* Always under Meshes / Volume, where the longer list of volume presets wraps to. */
+.vp-3dbar__presets--row {
+  flex-basis: 100%;
+  justify-content: center;
+  padding-left: 0;
+  border-left: none;
+}
+
 .vp-3dbar__btn--preset {
   font-size: 10.5px;
   padding: 4px 8px;
