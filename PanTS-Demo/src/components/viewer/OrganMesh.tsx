@@ -10,6 +10,8 @@ type OrganMeshProps = {
   visible: boolean;
   opacity?: number;
   color?: Color;
+  // A shell is drawn over what it contains without hiding it, even when everything is see-through.
+  shell?: boolean;
   onLoaded?: (id: number) => void;
 };
 
@@ -19,6 +21,7 @@ type PackedOrganMeshProps = {
   visible: boolean;
   opacity?: number;
   color?: Color;
+  shell?: boolean;
 };
 
 export const rgbToHex = (r: number, g: number, b: number, _a: number) =>
@@ -47,6 +50,7 @@ function useOrganMaterials(
   organId: number,
   opacity: number,
   color?: Color,
+  shell = false,
 ) {
   const materialsRef = useRef<THREE.MeshStandardMaterial[]>([]);
 
@@ -79,16 +83,17 @@ function useOrganMaterials(
   useEffect(() => {
     if (materialsRef.current.length === 0) return;
     applyMaterialProps(materialsRef.current, organId, opacity, color);
-  }, [organId, opacity, color]);
+    for (const material of materialsRef.current) material.depthWrite = !shell;
+  }, [organId, opacity, color, shell]);
 }
 
-export function OrganMesh({ organ, visible, opacity = 1, color, onLoaded }: OrganMeshProps) {
+export function OrganMesh({ organ, visible, opacity = 1, color, shell, onLoaded }: OrganMeshProps) {
   const gltf = useGLTF(organ.url);
   const object = useMemo(() => {
     return gltf.scene.clone(true);
   }, [gltf.scene]);
 
-  useOrganMaterials(object, organ.id, opacity, color);
+  useOrganMaterials(object, organ.id, opacity, color, shell);
 
   useEffect(() => {
     onLoaded?.(organ.id);
@@ -102,7 +107,7 @@ export function OrganMesh({ organ, visible, opacity = 1, color, onLoaded }: Orga
  * Avoids scene.clone(true) because the decoded THREE.Group is exclusively owned
  * by this CaseMeshViewer instance and disposed when the case unmounts.
  */
-export function PackedOrganMesh({ organ, scene, visible, opacity = 1, color }: PackedOrganMeshProps) {
-  useOrganMaterials(scene, organ.id, opacity, color);
+export function PackedOrganMesh({ organ, scene, visible, opacity = 1, color, shell }: PackedOrganMeshProps) {
+  useOrganMaterials(scene, organ.id, opacity, color, shell);
   return <primitive object={scene} visible={visible} />;
 }
