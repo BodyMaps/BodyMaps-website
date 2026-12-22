@@ -10,7 +10,7 @@ clutter in the manager's table. ``created_by`` is SET NULL so the record survive
 
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, false, DateTime, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from models.base import db
@@ -35,6 +35,7 @@ class AnnotationAssignment(db.Model):
     range_end: Mapped[int] = mapped_column(Integer, nullable=False)
     # What to annotate, e.g. "Veins and arteries"; shown to the annotator as the task.
     task: Mapped[str] = mapped_column(String(120), nullable=False)
+    tumor_review: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     due_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_by: Mapped[str | None] = mapped_column(
@@ -55,4 +56,6 @@ class AnnotationAssignmentCase(db.Model):
     case_number: Mapped[int] = mapped_column(Integer, primary_key=True)
     # "done" or "flagged" (needs a second look); no row means still to do.
     status: Mapped[str] = mapped_column(String(16), nullable=False)
+    assessment: Mapped[str | None] = mapped_column(String(24))
+    flag_reason: Mapped[str | None] = mapped_column(String(32))
     updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow)

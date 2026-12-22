@@ -41,7 +41,21 @@ const withProject = (path: string, projectId?: string) => {
 export type CaseMark = "done" | "flagged";
 export type CaseStatus = CaseMark | "todo";
 
+export const assessments = { present: "Tumor present", absent: "No tumor", uncertain: "Uncertain" };
+export const flagReasons = {
+	poor_quality: "Poor image quality",
+	ambiguous_lesion: "Ambiguous lesion",
+	incorrect_mask: "Incorrect mask",
+	other: "Other",
+};
+export type Review = {
+	assessment?: keyof typeof assessments | null;
+	flag_reason?: keyof typeof flagReasons | null;
+};
+
 export type Assignment = {
+	tumor_review?: boolean;
+	reviews?: Record<string, Review>;
 	id: string;
 	assignee: { id: string; name: string | null; email: string | null };
 	start: number;
@@ -117,6 +131,7 @@ export const removeAnnotator = (userId: string, projectId?: string) =>
 export const MIN_ACCOUNT_SEARCH = 3;
 
 export type NewAssignment = {
+	tumor_review?: boolean;
 	assignee_id: string; start: number; end: number; task: string; note?: string; due?: string; force?: boolean;
 	/** Left out for the built-in project. */
 	project_id?: string;
@@ -131,8 +146,8 @@ export const updateAssignment = (id: string, changes: Partial<{ assignee_id: str
 export const deleteAssignment = (id: string) =>
 	call<{ deleted: boolean }>(`/assignments/${encodeURIComponent(id)}`, { method: "DELETE" });
 
-export const markCase = (id: string, caseNumber: number, status: CaseStatus) =>
-	call<Assignment>(`/assignments/${encodeURIComponent(id)}/cases/${caseNumber}`, { method: "PUT", body: JSON.stringify({ status }) });
+export const markCase = (id: string, caseNumber: number, status: CaseStatus, review?: Review) =>
+	call<Assignment>(`/assignments/${encodeURIComponent(id)}/cases/${caseNumber}`, { method: "PUT", body: JSON.stringify({ status, ...review }) });
 
 export const statusOf = (a: Assignment, n: number): CaseStatus => a.marks?.[String(n)] ?? "todo";
 

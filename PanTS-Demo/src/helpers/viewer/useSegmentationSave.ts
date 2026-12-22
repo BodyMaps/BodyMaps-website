@@ -50,5 +50,17 @@ export function useSegmentationSave(resourceKey: string, saveOperation: () => Pr
 		return request;
 	}, [saveOperation]);
 
-	return { state, save, markEdited };
+	// A shared upload runs outside the local save operation. Only acknowledge
+	// the revision actually uploaded, even if editing continues during the request.
+	const beginSharedSave = useCallback(() => {
+		const generation = generationRef.current;
+		const revision = revisionRef.current;
+		return () => {
+			if (generation !== generationRef.current) return false;
+			if (revision === revisionRef.current) setState({ status: "saved" });
+			return true;
+		};
+	}, []);
+
+	return { state, save, markEdited, beginSharedSave };
 }
