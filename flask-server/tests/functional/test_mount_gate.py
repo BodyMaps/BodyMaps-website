@@ -7,7 +7,7 @@ local disk.
 
 api.api_blueprint has import-time side effects (it creates directories from env-configured
 paths), so the fixture points every path at a temp dir before the import. The module is imported
-once per pytest process: run this file as its own step, as ci.yml does.
+once per pytest process: run this file on its own, as tests/run_all.py does.
 """
 import importlib
 import inspect

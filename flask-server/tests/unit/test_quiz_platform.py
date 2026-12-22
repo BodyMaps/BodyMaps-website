@@ -226,7 +226,7 @@ def test_geometry_is_orientation_safe_component_aware_and_uses_foreground_cue():
     permuted_affine = canonical @ nib.orientations.inv_ornt_aff(transform, primary.shape)
     permuted_diameter, permuted_endpoints, _ = maximum_axial_diameter(permuted, permuted_affine)
     assert permuted_diameter == pytest.approx(diameter)
-    assert sorted(map(tuple, permuted_endpoints)) == pytest.approx(sorted(map(tuple, endpoints)))
+    np.testing.assert_allclose(sorted(map(tuple, permuted_endpoints)), sorted(map(tuple, endpoints)))
 
     ring = np.zeros((9, 9, 3), dtype=bool)
     ring[1:8, 1:8, 1] = True

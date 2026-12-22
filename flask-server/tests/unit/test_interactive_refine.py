@@ -2,6 +2,8 @@
 import numpy as np
 import pytest
 
+pytest.importorskip("nnInteractive")  # not installed in CI
+
 from services import nninteractive_predictor as predictor
 
 
