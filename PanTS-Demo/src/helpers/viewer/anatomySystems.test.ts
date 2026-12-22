@@ -1,19 +1,33 @@
 import { describe, expect, it } from "vitest";
-import { modesFor, systemOf } from "./anatomySystems";
+import { isBone, partLooks } from "./anatomySystems";
 
-describe("anatomy systems", () => {
-	it("puts parts in the system a reader would expect", () => {
-		const cases: [string, string][] = [
-			["Liver Lesion", "tumour"], ["Liver", "organs"], ["Hepatic Vessel", "veins"], ["Portal and Splenic Vein", "veins"],
-			["Pulmonary Vein", "veins"], ["Aorta", "arteries"], ["Left Rib 10", "bones"], ["Costal Cartilages", "bones"],
-			["Small Intestine", "gut"], ["Left Lung Upper Lobe", "lungs"], ["Right Iliopsoas", "muscles"], ["Spinal Cord", "other"],
-		];
-		for (const [name, system] of cases) expect([name, systemOf(name).key]).toEqual([name, system]);
+const parts = ["Liver Lesion", "Liver", "Spleen", "Aorta", "Portal and Splenic Vein", "Left Rib 10", "Left Atrium"]
+	.map((name, id) => ({ id, name }));
+const looksByName = (view: Parameters<typeof partLooks>[0], list = parts) => {
+	const looks = partLooks(view, list);
+	return Object.fromEntries(list.map(({ id, name }) => [name, looks[id] ?? "solid"]));
+};
+
+describe("3D focus views", () => {
+	it("knows which parts are bone", () => {
+		expect(["Left Rib 10", "Vertebra L1", "Sternum", "Right Hip"].every(isBone)).toBe(true);
+		expect(["Liver", "Costal Cartilages", "Brachiocephalic Trunk", "Right Hippocampus"].some(isBone)).toBe(false);
 	});
 
-	it("draws surroundings as glass in the tumour view and everything solid in 'all'", () => {
-		expect(modesFor("tumour").muscles).toBe("glass");
-		expect(modesFor("tumour").tumour).toBe("solid");
-		expect(Object.values(modesFor("all")).every((mode) => mode === "solid")).toBe(true);
+	it("leaves every structure as it is in All", () => {
+		expect(partLooks("all", parts)).toEqual({});
+	});
+
+	it("shows the tumour, a shell of its organ and the major vessels in Tumour", () => {
+		expect(looksByName("tumour")).toEqual({
+			"Liver Lesion": "solid", Liver: "shell", Spleen: "hidden", Aorta: "solid",
+			"Portal and Splenic Vein": "solid", "Left Rib 10": "hidden", "Left Atrium": "hidden",
+		});
+	});
+
+	it("hides bones and the rest in Organs, which is also what Tumour shows without a tumour", () => {
+		expect(looksByName("organs").Spleen).toBe("solid");
+		expect(looksByName("organs")["Left Rib 10"]).toBe("hidden");
+		expect(looksByName("tumour", parts.slice(1))).toEqual(looksByName("organs", parts.slice(1)));
 	});
 });

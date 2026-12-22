@@ -1,7 +1,7 @@
 import { Bounds, OrbitControls, useBounds, useGLTF } from "@react-three/drei";
 import { Canvas, useThree } from "@react-three/fiber";
 import { registerMeshRoot } from "../../helpers/viewer/meshCapture";
-import { Component, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { Component, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Box3, Group, Object3D, Vector3 } from "three";
 import { APP_CONSTANTS } from "../../helpers/constants";
 import { cornerstoneLpsMmToThree, type Vec3 } from "../../helpers/utils";
@@ -14,11 +14,8 @@ import { LiveSegmentMesh } from "./LiveSegmentMesh";
 import type { CheckBoxData } from "../../types";
 import ErrorBoundary from "../ErrorBoundary";
 import { IconCube } from "@tabler/icons-react";
-import { isFocusViewAsked, type ViewName } from "../../helpers/viewer/anatomySystems";
+import { BONE_COLOR, isBone, isFocusViewAsked, partLooks, type ViewName } from "../../helpers/viewer/anatomySystems";
 import "./MeshViewer.css";
-
-// Loaded only when asked for, so the default viewer's code and behaviour are unchanged.
-const FocusMeshViewer = lazy(() => import("./FocusMeshViewer"));
 
 type MeshLoadState = "queued" | "loading" | "loaded" | "failed";
 const MAX_CONCURRENT_MESH_LOADS = 2;
@@ -153,7 +150,7 @@ type SegmentationMeshViewerProps = {
   // Uploaded scans have no pre-baked meshes; fetch from the session route, which
   // builds them on demand from the session's combined_labels.
   isSession?: boolean;
-  // Which of All / Organs / Tumour the opt-in focus view shows; chosen in the pane's bottom bar.
+  // All / Organs / Tumour from the pane's bottom bar (?view3d=new): which structures are drawn, and how strongly.
   focusView?: ViewName;
 };
 
@@ -189,17 +186,10 @@ export async function fetchMeshManifest(caseId: string, isSession = false): Prom
 
 export function SegmentationMeshViewer(props: SegmentationMeshViewerProps) {
   // A case switch disposes its statuses, error boundaries, and pending callbacks.
-  if (isFocusViewAsked() && !props.isSession && !props.loading) {
-    return (
-      <Suspense fallback={<div role="status">Loading 3D segmentation...</div>}>
-        <FocusMeshViewer caseId={props.caseId} checkState={props.checkState} opacity={props.opacity} loadManifest={fetchMeshManifest} crosshairMm={props.crosshairMm} labelColorMap={props.labelColorMap} view={props.focusView ?? "tumour"} />
-      </Suspense>
-    );
-  }
   return <CaseMeshViewer key={`${props.isSession ? "session" : "case"}:${props.caseId}`} {...props} />;
 }
 
-function CaseMeshViewer({ caseId, checkState, loading, opacity, crosshairMm, customOrgans = [], editedOrgans = [], maskRevisions = {}, fitVisible = false, labelColorMap = {}, onSwitchToVolume, isSession = false}: SegmentationMeshViewerProps) {
+function CaseMeshViewer({ caseId, checkState, loading, opacity, crosshairMm, customOrgans = [], editedOrgans = [], maskRevisions = {}, fitVisible = false, labelColorMap = {}, onSwitchToVolume, isSession = false, focusView}: SegmentationMeshViewerProps) {
   const [manifest, setManifest] = useState<MeshManifest | null>(null);
   const [manifestError, setManifestError] = useState(false);
   const [manifestAttempt, setManifestAttempt] = useState(0);
@@ -364,6 +354,18 @@ function CaseMeshViewer({ caseId, checkState, loading, opacity, crosshairMm, cus
   }, [manifest, useMeshPack]);
 
   const organs = useMemo(() => manifest?.organs ?? [], [manifest]);
+  // Without the opt-in this is empty, and every structure draws exactly as before.
+  const looks = useMemo(
+    () => (isFocusViewAsked() && !isSession ? partLooks(focusView ?? "tumour", organs) : {}),
+    [focusView, organs, isSession],
+  );
+  // With the opt-in, bones are one see-through ivory, so the skeleton frames the organs without hiding them.
+  const ivory = (organ: { name: string }) => isFocusViewAsked() && isBone(organ.name);
+  const colorOf = (organ: { id: number; name: string }) => (ivory(organ) ? BONE_COLOR : labelColorMap[organ.id]);
+  const seeThrough = (organ: { id: number; name: string }) => ivory(organ) || looks[organ.id] === "shell";
+  const shows = (id: number) => !!checkState[id] && looks[id] !== "hidden";
+  const opacityOf = (organ: { id: number; name: string }) =>
+    (opacity / 100) * (ivory(organ) ? 0.35 : looks[organ.id] === "shell" ? 0.22 : 1);
   const liveOrgans = useMemo(() => {
     const bakedIds = new Set(organs.map(organ => organ.id));
     // Imported classes may already have complete meshes in the manifest. Only
@@ -479,9 +481,10 @@ function CaseMeshViewer({ caseId, checkState, loading, opacity, crosshairMm, cus
                         key={`packed:${organ.id}`}
                         organ={organ}
                         scene={packedScene}
-                        visible={!!checkState[organ.id]}
-                        opacity={opacity / 100}
-                        color={labelColorMap[organ.id]}
+                        visible={shows(organ.id)}
+                        opacity={opacityOf(organ)}
+                        color={colorOf(organ)}
+                        shell={seeThrough(organ)}
                       />
                     );
                   }
@@ -495,9 +498,10 @@ function CaseMeshViewer({ caseId, checkState, loading, opacity, crosshairMm, cus
                       <Suspense fallback={null}>
                         <OrganMesh
                           organ={organ}
-                          visible={!!checkState[organ.id]}
-                          opacity={opacity/100}
-                          color={labelColorMap[organ.id]}
+                          visible={shows(organ.id)}
+                          opacity={opacityOf(organ)}
+                          color={colorOf(organ)}
+                          shell={seeThrough(organ)}
                           onLoaded={onLoaded}
                         />
                       </Suspense>
@@ -510,8 +514,8 @@ function CaseMeshViewer({ caseId, checkState, loading, opacity, crosshairMm, cus
                     segmentIndex={organ.id}
                     maskRevision={maskRevisions[organ.id] ?? 0}
                     color={labelColorMap[organ.id] ?? [255, 255, 255, 255]}
-                    visible={!!checkState[organ.id]}
-                    opacity={opacity / 100}
+                    visible={shows(organ.id)}
+                    opacity={opacityOf({ id: organ.id, name: organ.label })}
                     manifestCenter={manifest.center as [number, number, number]}
                   />
                 ))}
