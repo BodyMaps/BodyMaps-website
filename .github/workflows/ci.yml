@@ -53,8 +53,12 @@ jobs:
         run: npm run build
 
   backend:
-    name: Backend tests
+    name: Backend tests (${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     defaults:
       run:
         working-directory: flask-server
@@ -78,7 +82,7 @@ jobs:
       # Every tests/**/test_*.py, each in its own process (several modules can only be imported once), in parallel.
       # New test files are picked up without editing this workflow.
       - name: All backend tests
-        run: python tests/run_all.py
+        run: python tests/run_all.py --shard ${{ matrix.shard }}/4
 
       - name: Alembic migration smoke
         env:
