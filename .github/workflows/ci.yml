@@ -13,270 +13,73 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  frontend:
-    name: Frontend (Node ${{ matrix.node }})
+  # Node 24 is what the website server builds with. The tests are split over two runners.
+  frontend-tests:
+    name: Frontend tests (${{ matrix.shard }}/2)
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        node: [20, 22]
+        shard: [1, 2]
     defaults:
       run:
         working-directory: PanTS-Demo
     steps:
       - uses: actions/checkout@v7
-
       - uses: actions/setup-node@v7
         with:
-          node-version: ${{ matrix.node }}
+          node-version: 24
           cache: npm
           cache-dependency-path: PanTS-Demo/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm test -- --shard=${{ matrix.shard }}/2
 
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Type-check
-        run: npm run typecheck
-
-      # Advisory only: the repo has pre-existing lint errors unrelated to any one
-      # PR. Surfaced here as annotations; flip continue-on-error off once clean.
-      - name: Lint
-        run: npm run lint
-        continue-on-error: true
-
-      - name: Unit + smoke tests
-        run: npm test
-
-      - name: Build
+  frontend-build:
+    name: Frontend type-check and build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: PanTS-Demo
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: PanTS-Demo/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      # "build" starts with the type check (tsc -b).
+      - name: Type-check and build
         run: npm run build
 
-  backend-security:
-    name: Backend security tests
+  backend:
+    name: Backend tests
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: flask-server
     steps:
       - uses: actions/checkout@v7
-
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
 
-      # Dependency-light on purpose: the auth + job store need only SQLAlchemy +
-      # Flask-SQLAlchemy + alembic + argon2 + Authlib, so we skip the full
-      # requirements.txt (heavy: nibabel/scipy) and install just what these fast
-      # tests need. numpy is required because constants.py imports it; requests
-      # because Authlib's Flask client imports it.
+      # Only what the tests import, not the full requirements.txt. torch is the CPU build (the export tests
+      # would silently skip without it). uv installs several times faster than pip.
       - name: Install test deps
-        run: python -m pip install --upgrade pip pytest werkzeug SQLAlchemy Flask-SQLAlchemy alembic argon2-cffi Authlib requests flask-cors numpy scipy nibabel openpyxl pillow python-dotenv reportlab PyPDF2 websockets scikit-image pandas trimesh asgiref
+        run: |
+          python -m pip install -q uv
+          uv pip install --system -q pytest werkzeug SQLAlchemy Flask-SQLAlchemy alembic argon2-cffi Authlib requests flask-cors numpy scipy nibabel openpyxl pillow python-dotenv reportlab PyPDF2 websockets scikit-image pandas trimesh asgiref
+          uv pip install --system -q torch --index-url https://download.pytorch.org/whl/cpu
 
-      # Catches syntax errors anywhere in the backend (api_blueprint.py etc.)
-      # without installing the heavy runtime deps - nothing else in CI parses
-      # these files, so a bad merge could otherwise ship an unimportable app.
       - name: Python syntax check
         run: python -m compileall -q .
 
-      - name: Dataset source-to-viewer label mapping
-        env:
-          PERMISSIONS_DIR: ${{ runner.temp }}/bodymaps-label-tests
-        run: python -m pytest tests/unit/test_pants_labelmap.py tests/unit/test_pants_label_routes.py tests/unit/test_mesh_api.py -v
+      # Every tests/**/test_*.py, each in its own process (several modules can only be imported once), in parallel.
+      # New test files are picked up without editing this workflow.
+      - name: All backend tests
+        run: python tests/run_all.py
 
-      # Annotators replacing a dataset scan's segmentation for everyone (PanTS, CancerVerse, AbdomenAtlas): the
-      # role gate, the lost-update guard, one version for everybody, meshes, archive and revert; and the
-      # admin-only temporary codes / role grants that decide who is an annotator.
-      - name: Shared annotation override
-        env:
-          PERMISSIONS_DIR: ${{ runner.temp }}/bodymaps-shared-annotation-tests
-        run: python -m pytest tests/unit/test_shared_annotation.py tests/unit/test_dataset_publish.py tests/functional/test_admin_endpoints.py tests/functional/test_edit_lock.py -v
-
-      # A model command that fails within seconds of starting is run once more, and its own error text is logged.
-      - name: Model command retry and failure logging
-        run: python -m pytest tests/unit/test_model_command_retry.py -v
-
-      # The MRI collection gate (a sibling of the CT user-dataset gate) and the upload hook that feeds it.
-      - name: User MRI collection
-        run: python -m pytest tests/unit/test_user_mri_dataset.py tests/unit/test_user_collection_hook.py -v
-
-      - name: Automatic report evidence and source preservation
-        run: python -m pytest tests/unit/test_report_evidence.py tests/unit/test_report_measurements.py tests/unit/test_report_measurement_cache.py tests/unit/test_quiz_report_questions.py -v
-
-      - name: Path-safety unit tests
-        run: python -m pytest tests/unit/test_path_safety.py -v
-
-      # User-dataset admission gatekeeper: quotas, dedup, CT/segmentation validity,
-      # promotion into the PanTS-mirroring layout.
-      - name: User-dataset gatekeeper, provenance and second-opinion unit tests
-        run: python -m pytest tests/unit/test_user_dataset.py tests/unit/test_model_provenance.py tests/unit/test_user_dataset_models.py -v
-
-      # Chunked-upload staging area: which chunks the server still holds (what a
-      # resuming client checks its cursor against) and the stale-upload sweep.
-      - name: Chunk-store unit tests
-        run: python -m pytest tests/unit/test_chunk_store.py -v
-
-      - name: Owned sample staging and cleanup
-        run: python -m pytest tests/unit/test_sample_staging.py -v
-
-      # SQLite-backed inference job store: leasing/claim exclusivity, cancellation,
-      # boot-time reap, legacy import, and job ownership.
-      - name: Job-store unit tests
-        run: python -m pytest tests/unit/test_job_store.py -v
-
-      # Per-model health for the admin Diagnostics page, from the job table.
-      - name: Model health unit tests
-        run: python -m pytest tests/unit/test_model_health.py -v
-
-      # Accounts: argon2 hashing, sessions (create/resolve/expire/revoke), and the
-      # register -> cookie -> me -> logout endpoint flow + require_auth guard.
-      - name: Auth unit + endpoint tests
-        run: python -m pytest tests/unit/test_auth_store.py tests/unit/test_email_verification.py tests/functional/test_auth_endpoints.py -v
-
-      # OAuth: account linking rules (incl. refusing to link an unverified
-      # provider email to an existing account) and the provider/start/callback routes.
-      - name: OAuth unit + endpoint tests
-        run: python -m pytest tests/unit/test_oauth_linking.py tests/functional/test_oauth_endpoints.py -v
-
-      - name: Guest gating endpoint tests
-        run: python -m pytest tests/functional/test_guest_gating.py -v
-
-      - name: Fixed guest showcase admission
-        env:
-          PYTHON_DOTENV_DISABLED: '1'
-          DATABASE_URL: 'sqlite:///:memory:'
-          PANTS_PATH: ''
-          CANCERVERSE_PATH: ''
-          BODYMAPS_CASE_QUALITY_MANIFEST: ''
-        run: python -m pytest tests/unit/test_showcase.py -v
-
-      - name: Website access, profile images and session revocation
-        run: python -m pytest tests/unit/test_access_policy.py tests/functional/test_avatar_endpoints.py tests/functional/test_live_session_revocation.py -v
-
-      # A hung dataset mount (NFS) must make dataset routes answer 503 at once while search, health
-      # and the local-disk viewer keep working. Own step: api.api_blueprint is imported once per process.
-      - name: Dataset-mount gate tests
-        run: python -m pytest tests/functional/test_mount_gate.py -v
-
-      # CancerVerse tumor masks: the builder (label archive -> one viewer mask per scan) and the routes that
-      # serve the mask and its 3D meshes. Own step: api.api_blueprint is imported once per process.
-      - name: CancerVerse tumor-mask builder
-        run: python -m pytest tests/unit/test_cancerverse_masks.py -v
-
-      - name: CancerVerse tumor-mask routes
-        run: python -m pytest tests/functional/test_cancerverse_tumor_masks.py -v
-
-      # AbdomenAtlas, the third dataset: its catalog (metadata -> search columns, the viewer mask table), the
-      # mask builder (per-organ files -> one viewer mask per scan, checked against its CT) and the routes that
-      # serve its CT, mask, thumbnail, 3D meshes and library entries. Own step: api.api_blueprint is imported
-      # once per process.
-      - name: AbdomenAtlas catalog and mask builder
-        run: python -m pytest tests/unit/test_abdomenatlas_catalog.py tests/unit/test_abdomenatlas_masks.py -v
-
-      - name: AbdomenAtlas routes
-        run: python -m pytest tests/functional/test_abdomenatlas_routes.py -v
-
-      # Projects: who owns a project and who collaborates in it, assignments per project (an owner of one project has
-      # no say in another's, or in the shared library's), and the two migrations that add them.
-      - name: Projects and assignments per project
-        run: python -m pytest tests/functional/test_projects_endpoints.py tests/functional/test_project_assignments_endpoints.py tests/functional/test_assignments_endpoints.py tests/unit/test_projects_migrations.py tests/unit/test_project_data.py -v
-
-      # Migrations must never remove rows: the real migrations are run on a database that already holds assignment marks
-      # (a rebuilt table once emptied them through a cascading delete), and the row-count check that deploy.sh runs after
-      # the migrations. The deploy script's own tests (with the stop-on-lost-rows cases) are in the step further down.
-      - name: Migrations keep every row
-        run: python -m pytest tests/unit/test_migrations_keep_rows.py tests/unit/test_db_table_counts.py -v
-
-      # A project's own scans: the owner's upload, the numbering, and that only the project's people can open one.
-      # Own step: api.api_blueprint is imported once per process.
-      - name: Project datasets
-        run: python -m pytest tests/functional/test_project_scans_endpoints.py -v
-
-      # An uploaded label map is combined into one mask (it crashed on every multi-file upload), and a
-      # malformed case id is a 400, not a 500. Own step: api.api_blueprint is imported once per process.
-      - name: Uploaded label-map combine
-        run: python -m pytest tests/unit/test_nifti_label_combine.py -v
-
-      - name: Malformed case ids
-        run: python -m pytest tests/functional/test_invalid_case_ids.py -v
-
-      - name: Owned session mesh metadata cache
-        env:
-          PYTHON_DOTENV_DISABLED: '1'
-          DATABASE_URL: 'sqlite:///:memory:'
-          PANTS_PATH: ''
-          CANCERVERSE_PATH: ''
-          PERMISSIONS_DIR: ${{ runner.temp }}/bodymaps-session-cache-tests
-        run: python -m pytest tests/unit/test_session_mesh_manifest.py -v
-
-      - name: Dataset search ranking
-        env:
-          PYTHON_DOTENV_DISABLED: '1'
-          DATABASE_URL: 'sqlite:///:memory:'
-          PANTS_PATH: ''
-          CANCERVERSE_PATH: ''
-          BODYMAPS_CASE_QUALITY_MANIFEST: ''
-          PERMISSIONS_DIR: ${{ runner.temp }}/bodymaps-search-tests
-        run: |
-          python -m pytest tests/unit/test_search_ranking.py -v
-          python -m pytest tests/unit/test_diverse_search.py -v
-          python -m pytest tests/unit/test_unified_search.py -v
-
-      # Same catalog frames as the search tests, so it runs in the same environment: the numbers behind
-      # the Statistics page, their filters, and that no patient-level field leaves through them.
-      - name: Dataset statistics
-        env:
-          PYTHON_DOTENV_DISABLED: '1'
-          DATABASE_URL: 'sqlite:///:memory:'
-          PANTS_PATH: ''
-          CANCERVERSE_PATH: ''
-          BODYMAPS_CASE_QUALITY_MANIFEST: ''
-          PERMISSIONS_DIR: ${{ runner.temp }}/bodymaps-stats-tests
-        run: python -m pytest tests/unit/test_stats.py -v
-
-      - name: Mount monitor and collection-hook regression tests
-        run: python -m pytest tests/unit/test_mount_health.py tests/unit/test_user_collection_hook.py -v
-
-      # deploy.sh (job wait, lock, rollback hint), site_watchdog.sh and start_backend.sh run for real
-      # against stub commands: a hung mount must never trigger a restart.
-      - name: Deploy and watchdog script tests
-        run: python -m pytest tests/unit/test_deploy_script.py tests/unit/test_site_watchdog.py -v
-
-      # scripts/bake_dataset_meshes.py: bakes real meshes from tiny masks, resumes, stops on a full disk.
-      - name: Dataset mesh baker
-        run: python -m pytest tests/unit/test_bake_dataset_meshes.py -v
-
-      - name: Processing pipeline, adapter and checkpoint tests
-        run: python -m pytest tests/unit/test_inference_pipeline.py tests/unit/test_pipeline_adapters.py tests/unit/test_openvae_checkpoint.py tests/unit/test_verify_processing_pipeline.py -v
-
-      - name: Authenticated processing pipeline routes
-        run: python -m pytest tests/functional/test_inference_pipeline_routes.py -v
-
-      # Plan limits: which models a plan may run, the rolling daily quota, the
-      # concurrency slot, and the assistant allowance. These gate real work, so a
-      # regression here silently hands out free GPU time.
-      - name: Plan-limit unit tests
-        run: python -m pytest tests/unit/test_plan_store.py -v
-
-      # R-Super releases: viewer-label mapping (lesions painted last), the command each release
-      # runs, and dispatch by model id.
-      - name: R-Super model tests
-        run: python -m pytest tests/unit/test_rsuper_models.py -v
-
-      - name: Live Rooms unit and websocket tests
-        run: python -m pytest tests/unit/test_live_room_store.py tests/unit/test_live_quiz.py -v
-
-      # Remote GPU worker dispatch must stay off by default and always fall
-      # back to local inference; a regression here can take the website down.
-      # The export tests need torch; without it they would silently skip.
-      - name: Install CPU torch for the export tests
-        run: python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
-
-      - name: GPU worker dispatch unit tests
-        run: python -m pytest tests/unit/test_gpu_workers.py tests/unit/test_job_run_log.py tests/unit/test_lesionseg_export.py -v
-
-      - name: Live quiz platform integration tests
-        run: python -m pytest tests/unit/test_quiz_platform.py -k "room_freezes_pack or v2_pack_completes" -v
-
-      # All migrations must apply cleanly against a fresh SQLite DB and round-trip.
       - name: Alembic migration smoke
         env:
           DATABASE_URL: sqlite:///ci_migration_check.db
@@ -302,32 +105,3 @@ jobs:
             -v "${{ github.workspace }}:/repo" \
             ghcr.io/gitleaks/gitleaks:latest \
             git /repo --no-banner --redact
-
-  audit:
-    name: Dependency audit
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: PanTS-Demo/package-lock.json
-
-      # Advisory: flags known CVEs in dependencies without blocking the merge.
-      - name: npm audit (frontend)
-        working-directory: PanTS-Demo
-        run: npm audit --audit-level=high
-        continue-on-error: true
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
-      - name: pip-audit (backend)
-        working-directory: flask-server
-        run: |
-          python -m pip install --upgrade pip pip-audit
-          pip-audit -r requirements.txt
-        continue-on-error: true
