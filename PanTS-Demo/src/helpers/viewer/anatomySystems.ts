@@ -27,3 +27,15 @@ export const VIEW_GLASS: Record<ViewName, SystemKey[]> = {
 
 export const modesFor = (view: ViewName) =>
 	Object.fromEntries(SYSTEMS.map(({ key }) => [key, VIEW_GLASS[view].includes(key) ? "glass" : "solid"])) as Record<SystemKey, DrawMode>;
+
+/** The focus view is opt-in: add ?view3d=new to a case address. */
+export function isFocusViewAsked(): boolean {
+	return typeof window !== "undefined" && new URLSearchParams(window.location.search).get("view3d") === "new";
+}
+
+/** The options under Meshes in the 3D pane's bottom bar, in the order they appear. */
+export const FOCUS_VIEWS: { key: ViewName; label: string }[] = [
+	{ key: "all", label: "All" },
+	{ key: "organs", label: "Organs" },
+	{ key: "tumour", label: "Tumour" },
+];

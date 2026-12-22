@@ -14,14 +14,11 @@ import { LiveSegmentMesh } from "./LiveSegmentMesh";
 import type { CheckBoxData } from "../../types";
 import ErrorBoundary from "../ErrorBoundary";
 import { IconCube } from "@tabler/icons-react";
+import { isFocusViewAsked, type ViewName } from "../../helpers/viewer/anatomySystems";
 import "./MeshViewer.css";
 
 // Loaded only when asked for, so the default viewer's code and behaviour are unchanged.
 const FocusMeshViewer = lazy(() => import("./FocusMeshViewer"));
-
-function isFocusViewAsked(): boolean {
-  return typeof window !== "undefined" && new URLSearchParams(window.location.search).get("view3d") === "new";
-}
 
 type MeshLoadState = "queued" | "loading" | "loaded" | "failed";
 const MAX_CONCURRENT_MESH_LOADS = 2;
@@ -156,6 +153,8 @@ type SegmentationMeshViewerProps = {
   // Uploaded scans have no pre-baked meshes; fetch from the session route, which
   // builds them on demand from the session's combined_labels.
   isSession?: boolean;
+  // Which of All / Organs / Tumour the opt-in focus view shows; chosen in the pane's bottom bar.
+  focusView?: ViewName;
 };
 
 function MeshUnavailableState({ onSwitchToVolume }: Pick<SegmentationMeshViewerProps, "onSwitchToVolume">) {
@@ -193,7 +192,7 @@ export function SegmentationMeshViewer(props: SegmentationMeshViewerProps) {
   if (isFocusViewAsked() && !props.isSession && !props.loading) {
     return (
       <Suspense fallback={<div role="status">Loading 3D segmentation...</div>}>
-        <FocusMeshViewer caseId={props.caseId} checkState={props.checkState} opacity={props.opacity} loadManifest={fetchMeshManifest} crosshairMm={props.crosshairMm} labelColorMap={props.labelColorMap} />
+        <FocusMeshViewer caseId={props.caseId} checkState={props.checkState} opacity={props.opacity} loadManifest={fetchMeshManifest} crosshairMm={props.crosshairMm} labelColorMap={props.labelColorMap} view={props.focusView ?? "tumour"} />
       </Suspense>
     );
   }

@@ -47,6 +47,7 @@ import MeasurementPanel from "../components/MeasurementPanel/MeasurementPanel";
 import PanelDock, { DockPanel } from "../components/viewer/PanelDock";
 import MessagePage from "../components/MessagePage";
 import { SegmentationMeshViewer } from "../components/viewer/MeshViewer";
+import { FOCUS_VIEWS, isFocusViewAsked, type ViewName } from "../helpers/viewer/anatomySystems";
 import { probeSessionVolume } from '../helpers/viewer/sessionProbe';
 import { captureMeshCanvas } from "../helpers/viewer/meshCapture";
 import { wholeOrganDisplay, withWholeOrganColors } from "../helpers/viewer/wholeOrganDisplay";
@@ -1760,6 +1761,7 @@ function VisualizationPage({ liveRoom, soloChallenge, quizPractice }: Visualizat
 	// 3D pane rendering mode: organ meshes (dataset cases) or shaded GPU volume
 	// rendering of the CT itself (the only 3D option for local DICOM).
 	const [threeDMode, setThreeDMode] = useState<"mesh" | "volume">(noSeg ? "volume" : "mesh");
+	const [focusView, setFocusView] = useState<ViewName>("tumour");
 	const [volumePreset, setVolumePreset] = useState<string>(VOLUME_3D_PRESETS[0].name);
 	const volumePresetModalityRef = useRef<string | undefined>(undefined);
 	// CT presets by default; swapped for the MR set when a local DICOM turns out to be MR.
@@ -5506,7 +5508,7 @@ const aiAvailableOrgans = useMemo(() => {
 									<span>(switch to Volume rendering above)</span>
 								</div>
 											) : (
-								<SegmentationMeshViewer caseId={caseId} isSession={!!sessionId && !pantsCase} crosshairMm={crosshairMm} checkState={meshDisplay.visible} loading={loading} opacity={opacityValue} customOrgans={customOrgans} editedOrgans={editedCatalogOrgans} maskRevisions={maskRevisions} labelColorMap={meshColorMap} onSwitchToVolume={() => setThreeDMode("volume")} />
+								<SegmentationMeshViewer caseId={caseId} isSession={!!sessionId && !pantsCase} crosshairMm={crosshairMm} checkState={meshDisplay.visible} loading={loading} opacity={opacityValue} customOrgans={customOrgans} editedOrgans={editedCatalogOrgans} maskRevisions={maskRevisions} labelColorMap={meshColorMap} onSwitchToVolume={() => setThreeDMode("volume")} focusView={focusView} />
 							)}
 						</div>
 						{!loading && (
@@ -5532,6 +5534,20 @@ const aiAvailableOrgans = useMemo(() => {
 									Volume
 								</button>
 								</div>
+								{threeDMode === "mesh" && isFocusViewAsked() && !(sessionId && !pantsCase) && (
+									<div className="vp-3dbar__presets" role="group" aria-label="Mesh view">
+										{FOCUS_VIEWS.map(({ key, label }) => (
+											<button
+												key={key}
+												className={`vp-3dbar__btn vp-3dbar__btn--preset ${focusView === key ? "is-active" : ""}`}
+												aria-pressed={focusView === key}
+												onClick={() => setFocusView(key)}
+											>
+												{label}
+											</button>
+										))}
+									</div>
+								)}
 								{threeDMode === "volume" && !volume3DFailed && (
 									<div className="vp-3dbar__presets" role="group" aria-label="Volume preset">
 										{volume3DPresets.map((preset) => (
