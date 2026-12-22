@@ -6,12 +6,27 @@ import wasm from 'vite-plugin-wasm';
 import { staticSummaryPlugin } from "./src/seo/staticSummary";
 
 
+// Fails the build if the rewrite described at manualChunks happens again: "X=class{static{X.prototype…" reads X
+// before it is assigned, so the file throws the moment the browser loads it.
+function rejectBrokenClasses() {
+	return {
+		name: "reject-broken-classes",
+		enforce: "post" as const,
+		writeBundle(_options: unknown, bundle: Record<string, { code?: string }>) {
+			for (const [file, chunk] of Object.entries(bundle)) {
+				const broken = chunk.code?.match(/(?<![\w$.])([\w$]+)\s*=\s*class(?:\s+extends\s+[\w$.]+)?\s*\{\s*static\s*\{\s*\1\.prototype/);
+				if (broken) throw new Error(`${file} would crash when loaded: ${broken[0].slice(0, 80)}`);
+			}
+		},
+	};
+}
+
 // https://vite.dev/config/
 
 const env = loadEnv('development', process.cwd(), '');
 
 export default defineConfig({
-	plugins: [react(), tailwindcss(), wasm(), topLevelAwait(), staticSummaryPlugin()],
+	plugins: [react(), tailwindcss(), wasm(), topLevelAwait(), staticSummaryPlugin(), rejectBrokenClasses()],
 	resolve: {
 		extensions: ['.js', '.jsx', '.ts', '.tsx', '.json', '.wasm'], // add .wasm
 	},
@@ -44,6 +59,13 @@ export default defineConfig({
 	},
 	build: {
 		target: "esnext",
+		rollupOptions: {
+			output: {
+				// three.js stays in its own file. vite-plugin-top-level-await rewrites any file that waits on wasm, and
+				// its rewrite breaks classes with static blocks (three has them): every scan page failed to load.
+				manualChunks: (id: string) => (/node_modules[\\/]three[\\/](build|src)[\\/]/.test(id) ? "three" : undefined),
+			},
+		},
 	},
 	// The DICOM image loader's decode workers use dynamic imports; the default
 	// "iife" worker format can't code-split, so build workers as ES modules.
