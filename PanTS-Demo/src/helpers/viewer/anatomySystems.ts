@@ -24,30 +24,12 @@ const ORGAN = /liver|spleen|pancreas|kidney|gall|adrenal|bladder|prostate|thyroi
 const MAJOR_VESSEL = /aorta|cava|portal|splenic|hepatic vessel|renal (artery|vein)/i;
 
 /**
- * Parts that are drawn twice: a whole ("Kidney", "Left Lung", "Vertebrae") next to its own pieces. The two surfaces
- * run through each other, so the pieces are drawn and the whole is left out of 3D.
- */
-function doubled(parts: { id: number; name: string }[]): number[] {
-	const names = parts.map((part) => part.name);
-	const pieces = (whole: string) =>
-		names.filter((name) =>
-			name === `Left ${whole}` || name === `Right ${whole}` ||
-			(whole.endsWith(" Lung") && name.startsWith(`${whole} `) && name.endsWith(" Lobe")) ||
-			(whole === "Vertebrae" && name.startsWith("Vertebra ")));
-	return parts.filter((part) => pieces(part.name).length >= 2).map((part) => part.id);
-}
-
-/**
  * Looks by part id; a part that is not listed is solid. Tumour shows the tumour, the organ it sits in as a
  * see-through shell, and the major vessels, the way surgical planning figures draw it.
  */
 export function partLooks(view: ViewName, parts: { id: number; name: string }[]): Record<number, Look> {
 	const looks: Record<number, Look> = {};
-	const whole = doubled(parts);
-	if (view === "all") {
-		for (const id of whole) looks[id] = "hidden";
-		return looks;
-	}
+	if (view === "all") return looks;
 	// "Liver Lesion" sits in "Liver", "Pancreatic Tumor" in "Pancreas": the first five letters are enough.
 	const hosts = parts.filter((part) => TUMOUR.test(part.name)).map((part) => part.name.slice(0, 5).toLowerCase());
 	// A scan without a tumour has nothing to focus on, so Tumour shows the organs.
@@ -61,6 +43,5 @@ export function partLooks(view: ViewName, parts: { id: number; name: string }[])
 			looks[id] = tumour || MAJOR_VESSEL.test(name) ? "solid" : host ? "shell" : "hidden";
 		}
 	}
-	for (const id of whole) looks[id] = "hidden";
 	return looks;
 }
