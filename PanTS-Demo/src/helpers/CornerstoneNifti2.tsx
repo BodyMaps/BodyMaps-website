@@ -1,3 +1,4 @@
+import { INTERACTIVE_TIMEOUT_MS } from "./viewer/interactiveTimeout";
 import { cache, init as coreInit, utilities as csCoreUtils, Enums, eventTarget, getRenderingEngine, imageLoader, metaData, RenderingEngine, setVolumesForViewports, volumeLoader } from "@cornerstonejs/core";
 import type { ColorLUT, Point2, Point3, Color } from "@cornerstonejs/core/types";
 import { cornerstoneNiftiImageLoader, init as niftiImageLoaderInit } from "@cornerstonejs/nifti-volume-loader";
@@ -200,7 +201,6 @@ const _imageOwners = new Map<string, number>();
 // ---------------------------------------------------------------------------
 // Interactive segmentation safety helpers
 // ---------------------------------------------------------------------------
-const INTERACTIVE_TIMEOUT_MS = 60000;
 const INTERACTIVE_SYNC_TIMEOUT_MS = 15000;
 let _interactiveQueue: Promise<void> = Promise.resolve();
 function _enqueueInteractive<T>(task: () => Promise<T>): Promise<T> {
@@ -2866,33 +2866,27 @@ export async function submitInteractiveSegmentPrompt(
     record.scribble_mask = body.scribble_mask as string;
   }
 
-  // ----- network request with timeout/AbortController -----
-  const controller = new AbortController();
-  const tid = setTimeout(() => controller.abort(), INTERACTIVE_TIMEOUT_MS);
-  // Bridge the caller's signal onto our own controller, so one abort path
-  // (the fetch's) covers both the internal timeout and a user cancellation.
-  const forwardAbort = () => controller.abort();
-  externalSignal?.addEventListener("abort", forwardAbort, { once: true });
-  const cleanup = () => {
-    clearTimeout(tid);
-    externalSignal?.removeEventListener("abort", forwardAbort);
-  };
+  // Prompt tools and Refine own the deadline through inference.
+  // Pass their signal through, including during body download.
+  // Direct callers without a controller still need a bounded fetch.
+  const fallback = externalSignal ? null : new AbortController();
+  const tid = fallback ? setTimeout(() => fallback.abort(), INTERACTIVE_TIMEOUT_MS) : undefined;
   let httpRes: Response;
   try {
     httpRes = await fetch(`${apiBase}/api/interactive-segment/${caseId}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
-      signal: controller.signal,
+      signal: externalSignal ?? fallback?.signal,
     });
   } catch (err) {
-    cleanup();
     // A caller cancellation is surfaced as a real AbortError so the caller can
     // tell "the user stopped this" apart from "this failed".
     if (externalSignal?.aborted) throw new DOMException("Aborted", "AbortError");
     throw new Error(_classifyInteractiveError(err));
+  } finally {
+    clearTimeout(tid);
   }
-  cleanup();
   // The response may have arrived just as the caller cancelled (or after the
   // request completed but before we got here) — check before doing any work.
   if (externalSignal?.aborted) throw new DOMException("Aborted", "AbortError");
