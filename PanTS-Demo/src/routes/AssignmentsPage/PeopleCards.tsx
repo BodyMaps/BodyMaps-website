@@ -2,6 +2,8 @@ import { useMemo, useState } from "react";
 import {
 	type Assignment,
 	type Person,
+	assessments,
+	flagReasons,
 	deleteAssignment,
 	dueState,
 	rangeLabel,
@@ -129,6 +131,14 @@ export default function PeopleCards({ all, people, onChanged, onHandOut }: {
 											<span className="asg-range">Cases {rangeLabel(a)}</span>
 										</div>
 										<Progress a={a} />
+										{a.tumor_review && <details className="asg-reviews">
+											<summary>Tumor review · {a.done + a.flagged} marked</summary>
+											{Object.entries(a.reviews ?? {}).map(([number, review]) => (
+												<div key={number}>Case {number} · {review.flag_reason
+													? `Flagged · ${flagReasons[review.flag_reason]}`
+													: review.assessment && assessments[review.assessment]}</div>
+											))}
+										</details>}
 										<div className="asg-pa-foot">
 											<Due iso={a.due_at} />
 											{moving === a.id ? (

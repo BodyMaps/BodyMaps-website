@@ -437,3 +437,29 @@ def test_the_people_list_says_who_is_an_annotator_and_who_a_manager(client):
     people = {p["email"]: p for p in client.get("/api/assignments/people").get_json()["people"]}
     assert (people["one@b.com"]["annotator"], people["one@b.com"]["manager"]) == (True, False)
     assert (people["manager@b.com"]["annotator"], people["manager@b.com"]["manager"]) == (False, True)
+
+
+def test_structured_tumor_review(client):
+    _, one, _ = manager_and_two_annotators(client)
+    url = "/api/assignments"
+    assert client.post(url, json=body(one, tumor_review="false")).status_code == 400
+    a = client.post(url, json=body(one, task="Pancreas", tumor_review=True)).get_json()
+    case = f"{url}/{a['id']}/cases/55"
+    sign_in(client, "two@b.com")
+    assert client.get(url + "/mine").get_json()["assignments"] == []
+    assert client.put(case, json=dict(status="done", assessment="absent")).status_code == 404
+    sign_in(client, "one@b.com")
+    for invalid in (dict(status="done"), dict(status="done", assessment="unknown"),
+                    dict(status="flagged"), dict(status="flagged", flag_reason="invalid"),
+                    dict(status="done", assessment="present", flag_reason="other")):
+        assert client.put(case, json=invalid).status_code == 400
+    for choice in ("present", "uncertain", "absent"):
+        assert client.put(case, json=dict(status="done", assessment=choice)).status_code == 200
+        mine = client.get(url + "/mine").get_json()["assignments"][0]
+        assert mine["reviews"]["55"] == dict(assessment=choice, flag_reason=None)
+    assert client.put(case, json=dict(status="flagged", flag_reason="incorrect_mask")).status_code == 200
+    sign_in(client, "manager@b.com")
+    result = client.get(url).get_json()["assignments"][0]
+    assert result["reviews"]["55"] == dict(assessment=None, flag_reason="incorrect_mask")
+    assert client.put(case, json=dict(status="todo")).status_code == 200
+    assert client.get(url).get_json()["assignments"][0]["reviews"] == {}

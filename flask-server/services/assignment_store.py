@@ -110,6 +110,7 @@ def _as_dict(a: AnnotationAssignment, user: User | None, counts: dict[str, int])
         "start": a.range_start,
         "end": a.range_end,
         "task": a.task,
+        "tumor_review": a.tumor_review,
         "note": a.note,
         "due_at": _iso(a.due_at),
         "created_at": _iso(a.created_at),
@@ -156,8 +157,10 @@ def project_of(assignment_id: str) -> str:
         return a.project_id
 
 
-def create(*, assignee_id: str, start, end, task, note=None, due=None, created_by: str, force: bool = False,
+def create(*, assignee_id: str, start, end, task, tumor_review=False, note=None, due=None, created_by: str, force: bool = False,
            project_id: str = DEFAULT_PROJECT_ID) -> dict:
+    if not isinstance(tumor_review, bool):
+        raise AssignmentError("bad_review", "Expected a boolean review mode.")
     start, end = _clean_range(start, end)
     task, note, due_at = _clean_task(task), _clean_note(note), _clean_due(due)
     if not project_store.exists(project_id):
@@ -169,7 +172,7 @@ def create(*, assignee_id: str, start, end, task, note=None, due=None, created_b
             raise AssignmentError("overlap", "Part of this range is already assigned for the same task.", {"overlaps": overlaps})
         a = AnnotationAssignment(
             id=str(uuid.uuid4()), assignee_id=assignee_id, project_id=project_id, range_start=start, range_end=end,
-            task=task, note=note, due_at=due_at, created_by=created_by,
+            task=task, tumor_review=tumor_review, note=note, due_at=due_at, created_by=created_by,
         )
         s.add(a)
         s.flush()
@@ -187,8 +190,29 @@ def list_all(project_id: str = DEFAULT_PROJECT_ID) -> list[dict]:
             .where(AnnotationAssignment.project_id == project_id)
             .order_by(AnnotationAssignment.created_at.desc(), AnnotationAssignment.range_start)
         ).all()
-        counts = _counts(s, [a.id for a, _ in rows])
-        return [_as_dict(a, u, counts[a.id]) for a, u in rows]
+        return _with_reviews(s, rows, include_marks=False)
+
+
+def _with_reviews(s, rows, *, include_marks: bool) -> list[dict]:
+    ids = [a.id for a, _ in rows]
+    counts = _counts(s, ids)
+    out = {a.id: _as_dict(a, u, counts[a.id]) for a, u in rows}
+    for item in out.values():
+        if include_marks:
+            item["marks"] = {}
+        if item["tumor_review"]:
+            item["reviews"] = {}
+    # Managers need individual results only for review assignments.
+    wanted = ids if include_marks else [a.id for a, _ in rows if a.tumor_review]
+    if wanted:
+        for mark in s.scalars(select(AnnotationAssignmentCase).where(AnnotationAssignmentCase.assignment_id.in_(wanted))):
+            item = out[mark.assignment_id]
+            key = str(mark.case_number)
+            if include_marks:
+                item["marks"][key] = mark.status
+            if item["tumor_review"]:
+                item["reviews"][key] = {"assessment": mark.assessment, "flag_reason": mark.flag_reason}
+    return list(out.values())
 
 
 def list_for(user_id: str) -> list[dict]:
@@ -200,21 +224,7 @@ def list_for(user_id: str) -> list[dict]:
             .where(AnnotationAssignment.assignee_id == user_id)
             .order_by(AnnotationAssignment.range_start)
         ).all()
-        ids = [a.id for a, _ in rows]
-        counts = _counts(s, ids)
-        marks: dict[str, dict[str, str]] = {i: {} for i in ids}
-        if ids:
-            for aid, num, status in s.execute(
-                select(AnnotationAssignmentCase.assignment_id, AnnotationAssignmentCase.case_number, AnnotationAssignmentCase.status)
-                .where(AnnotationAssignmentCase.assignment_id.in_(ids))
-            ).all():
-                marks[aid][str(num)] = status
-        out = []
-        for a, u in rows:
-            d = _as_dict(a, u, counts[a.id])
-            d["marks"] = marks[a.id]
-            out.append(d)
-        return out
+        return _with_reviews(s, rows, include_marks=True)
 
 
 def update(assignment_id: str, changes: dict) -> dict:
@@ -246,7 +256,8 @@ def delete_assignment(assignment_id: str) -> bool:
         return True
 
 
-def set_case_status(assignment_id: str, case_number, status, *, acting_user_id: str, is_manager: bool = False) -> dict:
+def set_case_status(assignment_id: str, case_number, status, *, assessment=None, flag_reason=None,
+                    acting_user_id: str, is_manager: bool = False) -> dict:
     """Mark one case of an assignment. Only its assignee, or an owner of its project, may."""
     if not isinstance(status, str) or status not in CASE_STATUSES:
         raise AssignmentError("bad_status", "The status must be done, flagged or todo.")
@@ -260,20 +271,29 @@ def set_case_status(assignment_id: str, case_number, status, *, acting_user_id: 
             raise PermissionError(assignment_id)
         if not a.range_start <= case_number <= a.range_end:
             raise AssignmentError("outside_range", "That case is not part of this assignment.")
+        if a.tumor_review and status == STATUS_DONE:
+            valid = assessment in ("present", "absent", "uncertain") and flag_reason is None
+        elif a.tumor_review and status == STATUS_FLAGGED:
+            valid = flag_reason in ("poor_quality", "ambiguous_lesion", "incorrect_mask", "other") and assessment is None
+        else:
+            valid = assessment is None and flag_reason is None
+        if not valid:
+            raise AssignmentError("bad_review", "Invalid assessment or reason for this status.")
+        values = dict(status=status, assessment=assessment, flag_reason=flag_reason, updated_at=utcnow())
         mark = (AnnotationAssignmentCase.assignment_id == assignment_id) & (AnnotationAssignmentCase.case_number == case_number)
         if status == STATUS_TODO:
             s.execute(delete(AnnotationAssignmentCase).where(mark))
         else:
             # Two tabs, a double click, or a manager marking at the same moment can race to insert the same row.
             # Update first; insert only if nothing was there, and if someone else inserted in between, update theirs.
-            changed = s.execute(sql_update(AnnotationAssignmentCase).where(mark).values(status=status, updated_at=utcnow())).rowcount
+            changed = s.execute(sql_update(AnnotationAssignmentCase).where(mark).values(**values)).rowcount
             if not changed:
                 try:
                     with s.begin_nested():
                         s.add(AnnotationAssignmentCase(assignment_id=assignment_id, case_number=case_number,
-                                                       status=status, updated_at=utcnow()))
+                                                       **values))
                 except IntegrityError:
-                    s.execute(sql_update(AnnotationAssignmentCase).where(mark).values(status=status, updated_at=utcnow()))
+                    s.execute(sql_update(AnnotationAssignmentCase).where(mark).values(**values))
         s.flush()
         return _as_dict(a, s.get(User, a.assignee_id), _counts(s, [a.id])[a.id])
 

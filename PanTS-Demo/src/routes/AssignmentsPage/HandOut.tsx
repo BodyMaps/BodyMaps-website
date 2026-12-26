@@ -32,6 +32,7 @@ export default function HandOut({ projectId = DEFAULT_PROJECT_ID, scanCount = nu
 	onDone?: (message: string) => void;
 }) {
 	const [cases, setCases] = useState("");
+	const [tumorReview, setTumorReview] = useState(false);
 	const [task, setTask] = useState("");
 	const [due, setDue] = useState("");
 	const [note, setNote] = useState("");
@@ -79,6 +80,7 @@ export default function HandOut({ projectId = DEFAULT_PROJECT_ID, scanCount = nu
 		for (let i = 0; i < queue.length; i++) {
 			const { person, range: r } = queue[i];
 			const res = await createAssignment({
+				tumor_review: tumorReview,
 				assignee_id: person.id, start: r[0], end: r[1], task: task.trim(), note: note.trim() || undefined, due: due || undefined, force,
 				...(isLibrary ? {} : { project_id: projectId }),
 			});
@@ -160,6 +162,11 @@ export default function HandOut({ projectId = DEFAULT_PROJECT_ID, scanCount = nu
 					<input id="asg-task" className="asg-input asg-input--big" list="asg-tasks" autoComplete="off" placeholder="Type what to annotate, like Veins and arteries" aria-describedby="asg-task-hint" value={task} onChange={(e) => setTask(e.target.value)} disabled={busy} maxLength={120} />
 					<datalist id="asg-tasks">{tasks.map((t) => <option key={t} value={t} />)}</datalist>
 					<p id="asg-task-hint" className="asg-hint">The structure or job they should do on each case.</p>
+					<label className="asg-chip">
+						<input type="checkbox" checked={tumorReview} onChange={(e) => setTumorReview(e.target.checked)} disabled={busy} />
+						Tumor review
+					</label>
+					{tumorReview && <p className="asg-hint">Require a finding for each completed case and a reason for each flag.</p>}
 					{recent.length > 0 && (
 						<div className="asg-chips" role="group" aria-label="Used before">
 							<span className="asg-chips-label">Used before:</span>

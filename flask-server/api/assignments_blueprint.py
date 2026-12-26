@@ -2,9 +2,9 @@
 
 Routes (registered under <BASE_PATH>/api):
   GET    /assignments/mine                       -> the caller's own assignments, with the mark on each case
-  PUT    /assignments/<id>/cases/<number>        {status: done|flagged|todo} -> mark one case (assignee or owner of its project)
+  PUT    /assignments/<id>/cases/<number>        {status: done|flagged|todo, assessment?, flag_reason?} -> mark one case (assignee or owner of its project)
   GET    /assignments?project=                   -> every assignment of the project with progress          (project owner)
-  POST   /assignments                            {assignee_id, start, end, task, note?, due?, force?, project_id?}  (project owner)
+  POST   /assignments                            {assignee_id, start, end, task, tumor_review?, note?, due?, force?, project_id?}  (project owner)
   PATCH  /assignments/<id>                       {assignee_id?, task?, note?, due?}                        (owner of its project)
   DELETE /assignments/<id>                                                                                 (owner of its project)
   GET    /assignments/people?project=            -> accounts that can be given cases                       (project owner)
@@ -40,6 +40,7 @@ _REFUSAL_MESSAGES = {
     "no_such_person": "That account was not found.",
     "not_an_annotator": "Only an annotator can be given cases. Make them an annotator first.",
     "overlap": "Part of this range is already assigned for the same task.",
+    "bad_review": "Check the tumor assessment or flag reason for this assignment.",
     "bad_status": "The status must be done, flagged or todo.",
     "bad_case": "The case must be a number.",
     "outside_range": "That case is not part of this assignment.",
@@ -137,8 +138,10 @@ def my_assignments():
 @require_auth
 def mark_case(assignment_id: str, case_number: int):
     try:
+        body = _body()
         result = assignment_store.set_case_status(
-            assignment_id, case_number, _body().get("status"),
+            assignment_id, case_number, body.get("status"),
+            assessment=body.get("assessment"), flag_reason=body.get("flag_reason"),
             acting_user_id=current_user()["id"],
         )
     except assignment_store.AssignmentError as e:
@@ -183,7 +186,7 @@ def create_assignment():
     try:
         created = assignment_store.create(
             assignee_id=body.get("assignee_id"), start=body.get("start"), end=body.get("end"),
-            task=body.get("task"), note=body.get("note"), due=body.get("due"),
+            tumor_review=body.get("tumor_review", False), task=body.get("task"), note=body.get("note"), due=body.get("due"),
             created_by=current_user()["id"], force=force, project_id=project_id,
         )
     except assignment_store.AssignmentError as e:
