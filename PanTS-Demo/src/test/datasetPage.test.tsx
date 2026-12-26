@@ -303,6 +303,44 @@ describe("dataset page requests", () => {
 		for (const url of searchUrls()) expect(url.searchParams.get("sort_by")).toBe("best");
 	});
 
+	it("recovers from a failed Browse all request without bringing back featured cases", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		const user = userEvent.setup();
+		renderPage();
+		await screen.findByRole("link", { name: "Open case PanTS_00000035" });
+		vi.mocked(global.fetch).mockRejectedValueOnce(new TypeError("offline"));
+		await user.click(screen.getByRole("button", { name: "Browse all" }));
+		const alert = await screen.findByRole("alert");
+		expect(screen.queryByRole("article")).toBeNull();
+		await user.click(within(alert).getByRole("button", { name: "Retry" }));
+		await screen.findByText(/Page 1 of 4/);
+		expect(where()).toBe("/dashboard?browse=1");
+		expect(screen.queryByRole("link", { name: "Open case PanTS_00000035" })).toBeNull();
+	});
+
+	it("clears stale cases on failure and retries the failed page with its applied filters", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		const user = userEvent.setup();
+		renderPage("/dashboard?dataset=all&sex%5B%5D=M");
+		await screen.findByText(/Page 1 of 4/);
+		expect(screen.getAllByRole("article").length).toBeGreaterThan(0);
+
+		vi.mocked(global.fetch).mockResolvedValueOnce(json({}, 503));
+		await user.click(screen.getByRole("button", { name: /Next/ }));
+		const alert = await screen.findByRole("alert");
+		expect(screen.queryByRole("article")).toBeNull();
+		expect(screen.queryByText(/Page 1 of 4/)).toBeNull();
+
+		const panel = document.getElementById("dataset-filters") as HTMLElement;
+		await user.click(within(panel).getByRole("button", { name: /^Female/ }));
+		await user.click(within(alert).getByRole("button", { name: "Retry" }));
+		await screen.findByText(/Page 2 of 4/);
+		expect(searchUrls().at(-1)?.searchParams.getAll("sex[]")).toEqual(["M"]);
+		expect(screen.getByRole("link", { name: "Open case PanTS_00000017" })).toBeInTheDocument();
+		expect(screen.queryByRole("alert")).toBeNull();
+		expect(screen.getByRole("region", { name: "Cases" })).toHaveFocus();
+	});
+
 	it("pages the applied filters, not pills picked since", async () => {
 		const user = userEvent.setup();
 		renderPage("/dashboard?dataset=all&sex%5B%5D=M");
