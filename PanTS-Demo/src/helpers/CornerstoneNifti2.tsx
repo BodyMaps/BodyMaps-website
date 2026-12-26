@@ -1,3 +1,4 @@
+import { preparePreview, validatePreview, PreviewDismissed, type ReviewMask } from "./viewer/maskPreview";
 import { cache, init as coreInit, utilities as csCoreUtils, Enums, eventTarget, getRenderingEngine, imageLoader, metaData, RenderingEngine, setVolumesForViewports, volumeLoader } from "@cornerstonejs/core";
 import type { ColorLUT, Point2, Point3, Color } from "@cornerstonejs/core/types";
 import { cornerstoneNiftiImageLoader, init as niftiImageLoaderInit } from "@cornerstonejs/nifti-volume-loader";
@@ -2434,6 +2435,7 @@ let _segmentationUpgradeSequence = 0;
 // the right place on the right slice, and confirm undo/segment-switching
 // still behave normally afterward.
 export interface InteractivePrompt {
+  review: ReviewMask;
   /** Run nnInteractive's zero-shot redraw from the selected class's live mask. */
   refine?: boolean;
   pointLps?: Point3;
@@ -2536,27 +2538,32 @@ export function releaseInteractivePromptSession(
   segmentLabel: number | null | undefined,
   res: "low" | "full",
 ): Promise<void> {
+  return _enqueueInteractive(() => releasePromptNow(apiBase, caseId, segmentLabel, res));
+}
+
+// Already inside the serialized request queue when a preview is rejected.
+// Invalidate the token synchronously so the next prompt seeds from the live mask.
+async function releasePromptNow(apiBase: string, caseId: string | number,
+  segmentLabel: number | null | undefined, res: "low" | "full") {
   const key = _promptKey(caseId, segmentLabel, res);
-  return _enqueueInteractive(async () => {
-    const token = _promptSessionTokens.get(key);
-    if (!token) return;
-    _promptSessionTokens.delete(key);
-    _activePrompts.delete(key);
-    _promptInitialMasks.delete(key);
-    _promptSessionsActive.delete(key);
-    try {
-      await fetch(`${apiBase}/api/interactive-segment/${caseId}/release`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ session_token: token, segment_label: segmentLabel ?? null, res }),
-        credentials: "include",
-        keepalive: true,
-      });
-    } catch {
-      // The backend idle reaper remains the fallback if navigation ends the
-      // request before the short lease-release call completes.
-    }
-  });
+  const token = _promptSessionTokens.get(key);
+  if (!token) return;
+  _promptSessionTokens.delete(key);
+  _activePrompts.delete(key);
+  _promptInitialMasks.delete(key);
+  _promptSessionsActive.delete(key);
+  try {
+    await fetch(`${apiBase}/api/interactive-segment/${caseId}/release`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ session_token: token, segment_label: segmentLabel ?? null, res }),
+      credentials: "include",
+      keepalive: true,
+    });
+  } catch {
+    // The backend idle reaper remains the fallback if navigation ends the
+    // request before the short lease-release call completes.
+  }
 }
 
 export function getActivePrompts(caseId: string | number, segmentLabel: number | null | undefined, res: string): PromptRecord[] {
@@ -2728,13 +2735,9 @@ export async function saveSharedSegmentation(
 }
 
 /**
- * Send a point/box prompt to the backend's interactive-segment endpoint and
- * merge the returned proposal into the live segmentation volume as
- * `activeSegmentIndex`, restricted to voxels the proposal actually covers
- * (existing voxels elsewhere in the labelmap are untouched).
- *
- * Now stateful: every successful call records the prompt in _activePrompts so
- * that frontend Undo can replay the surviving list to resync the backend.
+ * Request a prediction, preview its effective changes against the current
+ * labelmap and commit only after explicit approval. Rejected prompts drop
+ * their model session so the next prompt starts with the unmodified mask.
  *
  * `res` MUST match the grid the current segmentation volume is on — pass
  * `isHd ? "full" : "low"` from the caller's own hdReady state.
@@ -2773,8 +2776,9 @@ export async function submitInteractiveSegmentPrompt(
   });
   const segVolume = capturedTarget.volume as ReturnType<typeof cache.getVolume>;
   if (!segVolume) throw new Error("No segmentation loaded for this case.");
-  const segScalars = (segVolume as any)?.voxelManager?.getCompleteScalarDataArray?.()
+  const readLabels = () => (segVolume as any)?.voxelManager?.getCompleteScalarDataArray?.()
     ?? (segVolume as any)?.scalarData;
+  let segScalars = readLabels();
   if (!segScalars) throw new Error("Could not access voxel data to apply the proposal.");
 
   // ----- build JSON body -----
@@ -2945,23 +2949,41 @@ export async function submitInteractiveSegmentPrompt(
   if (!segScalars) throw new Error("Could not access voxel data to apply the proposal.");
   _validateNiftiProposal(proposal, segDims as [number, number, number], segScalars.length);
 
-  // Validate empty/inconsistent proposal before mutating voxel data
-  let proposalCount = 0;
-  for (let i = 0; i < proposal.data.length; i++) if (proposal.data[i] > 0) proposalCount++;
-  // Never apply an empty/invalid mask: compute current organ size without mutating
-  let currentCountForValidation = 0;
-  for (let i = 0; i < segScalars.length; i++) if (segScalars[i] === activeSegmentIndex) currentCountForValidation++;
-  const rejectionReason = prompt.refine
-    ? (proposalCount === 0 ? "The model found nothing to keep in this class, so it was left as it was." : null)
-    : _shouldRejectProposal({ proposalCount, currentCount: currentCountForValidation, isPositive, totalVoxels: proposal.data.length });
-  if (rejectionReason) throw new Error(rejectionReason);
   const promptSessionHeader = httpRes.headers.get("X-Prompt-Session");
   const modelFallback = promptSessionHeader === "none";
   const sessionActive = promptSessionHeader === "active";
-  if (sessionActive) _promptSessionsActive.add(sessionKey);
-  else _promptSessionsActive.delete(sessionKey);
-  if (proposalCount === 0 && currentCountForValidation === 0) {
-    return { changed: 0, modelFallback, sessionActive };
+  if (!prompt.refine) {
+    if (sessionActive) _promptSessionsActive.add(sessionKey);
+    else _promptSessionsActive.delete(sessionKey);
+  }
+
+  try {
+    const diff = preparePreview(proposal.data, readLabels(), seed, activeSegmentIndex, segDims);
+    const proposalCount = diff.kept + diff.added;
+    const rejectionReason = prompt.refine ? null : _shouldRejectProposal({
+      proposalCount, currentCount: seedVoxels, isPositive, totalVoxels: proposal.data.length,
+    });
+    if (rejectionReason) throw new Error(rejectionReason);
+    if (!diff.added && !diff.removed) return { changed: 0, modelFallback, sessionActive };
+
+    const volume = _currentCtVolumeId ? cache.getVolume(_currentCtVolumeId) : undefined;
+    const ct = volume && segDims.every((size, axis) => size === volume.dimensions[axis])
+      ? volume.voxelManager?.getCompleteScalarDataArray?.() : undefined;
+    const preview = {
+      ...diff, direction: segVolume.direction, spacing: getSegmentationSpacing() ?? [1, 1, 1] as Point3,
+      ct: ct?.length === segScalars.length ? ct : undefined,
+      fallback: modelFallback, refine: !!prompt.refine,
+    };
+    const accepted = await prompt.review(preview, externalSignal);
+    if (!accepted || externalSignal?.aborted) throw new PreviewDismissed();
+    assertCurrentViewerTarget(capturedTarget, {
+      generation: _viewerGeneration, segmentationId, volume: cache.getVolume(segmentationId) ?? null,
+    });
+    segScalars = readLabels();
+    validatePreview(preview, segScalars);
+  } catch (error) {
+    if (!prompt.refine) void releasePromptNow(apiBase, caseId, segmentLabel, res);
+    throw error;
   }
 
   let changed = 0;
@@ -2970,23 +2992,16 @@ export async function submitInteractiveSegmentPrompt(
   const priorValues: number[] = [];
   const redoValues: number[] = [];
 
-  // nnInteractive contract: add_* interactions refine an authoritative full target
-  // buffer; positive/negative are guidance channels, not guaranteed monotonic ops.
-  // The proposal IS the current segmentation — apply it as the authoritative full
-  // mask for the active segment (both adds and removes, anywhere in the volume).
+  // Commit exactly the reviewed delta as a single reversible edit.
   for (let idx = 0; idx < proposal.data.length; idx++) {
-    const isProposed = proposal.data[idx] > 0;
-    const isCurrentlyTarget = segScalars[idx] === activeSegmentIndex;
-    // A class prediction may claim unlabelled voxels and retract its own
-    // voxels, but it must never overwrite a neighbouring labelled structure.
-    if (isProposed && !isCurrentlyTarget && segScalars[idx] === 0) {
+    if (proposal.data[idx] === 2) {
       changedLabels.add(activeSegmentIndex);
       touchedIdx.push(idx);
       priorValues.push(segScalars[idx]);
       redoValues.push(activeSegmentIndex);
       segScalars[idx] = activeSegmentIndex;
       changed++;
-    } else if (!isProposed && isCurrentlyTarget) {
+    } else if (proposal.data[idx] === 3) {
       changedLabels.add(activeSegmentIndex);
       touchedIdx.push(idx);
       priorValues.push(segScalars[idx]);
@@ -3039,13 +3054,13 @@ export async function submitInteractiveSegmentPrompt(
           applyAndRefresh(priorValues);
           // Resync backend: pop this prompt and replay the rest (queued, with baseline restoration)
           ledger.splice(promptCountAfterThis - 1, 1);
-          void syncInteractiveSession(apiBase, caseId, segmentLabel, [...ledger], res, true);
+          if (_activePrompts.get(key) === ledger) void syncInteractiveSession(apiBase, caseId, segmentLabel, [...ledger], res, true);
         },
         redo: () => {
           applyAndRefresh(redoValues);
           // Re-push this prompt and resync (queued, with baseline restoration)
           if (ledger.length < promptCountAfterThis) ledger.push(record);
-          void syncInteractiveSession(apiBase, caseId, segmentLabel, [...ledger], res, true);
+          if (_activePrompts.get(key) === ledger) void syncInteractiveSession(apiBase, caseId, segmentLabel, [...ledger], res, true);
         },
       });
     }
@@ -3061,6 +3076,7 @@ export async function refineClassWithModel(
   caseId: string | number,
   activeSegmentIndex: number,
   res: "low" | "full",
+  review: ReviewMask,
   signal?: AbortSignal,
 ): Promise<number> {
   const token = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
@@ -3068,7 +3084,7 @@ export async function refineClassWithModel(
     : `refine-${Date.now()}-${Math.random().toString(36).slice(2)}`;
   try {
     const result = await submitInteractiveSegmentPrompt(
-      apiBase, caseId, activeSegmentIndex, { refine: true }, res, activeSegmentIndex, signal, token,
+      apiBase, caseId, activeSegmentIndex, { refine: true, review }, res, activeSegmentIndex, signal, token,
     );
     return result.changed;
   } finally {

@@ -1,3 +1,4 @@
+import { PreviewDismissed, type ReviewMask } from "./maskPreview";
 import { useState, useCallback, useRef, useEffect, useLayoutEffect, type MouseEvent } from "react";
 type Point3 = [number, number, number];
 import { canvasPointToWorld, worldToVisiblePaneCanvas, buildLassoCroppedMask, buildScribbleCroppedMask, submitInteractiveSegmentPrompt, releaseInteractivePromptSession, PromptSessionLostError, snapWorldToVoxelGrid, getVoxelCanvasDelta, isWorldPointInSegmentation, getSegmentationSpacing, type CinePane } from "../CornerstoneNifti2";
@@ -30,6 +31,7 @@ function boxTouchesLoadedSegmentation(box: [Point3, Point3]): boolean {
 export type InteractivePromptToolMode = "point" | "box" | "lasso" | "scribble";
 
 export type InteractivePromptToolProps = {
+	review: ReviewMask;
 	enabled: boolean;
 	mode: InteractivePromptToolMode;
 	apiBase: string;
@@ -44,6 +46,7 @@ export type InteractivePromptToolProps = {
 };
 
 export function useInteractivePromptTool({
+	review,
 	enabled,
 	mode,
 	apiBase,
@@ -184,6 +187,10 @@ export function useInteractivePromptTool({
 		const timeoutPromise = new Promise<never>((_, reject) => {
 			controller.signal.addEventListener("abort", () => reject(new DOMException("Request timed out", "AbortError")), { once: true });
 		});
+		payload.review = ((preview, signal) => {
+			clearTimeout(tid);
+			return review(preview, signal);
+		}) satisfies ReviewMask;
 		const promptWithSessionRecovery = async () => {
 			try {
 				return await submitInteractiveSegmentPrompt(apiBase, caseId, activeSegmentIndex, payload, res, activeSegmentIndex, controller.signal);
@@ -228,7 +235,7 @@ export function useInteractivePromptTool({
 			if (requestGeneration !== requestGenerationRef.current) {
 				// Case/resolution changed while this request was running. Its
 				// result is obsolete, so leave the replacement viewer's state alone.
-			} else if (cancelRequestedRef.current) {
+			} else if (e instanceof PreviewDismissed || cancelRequestedRef.current) {
 				// Deliberate stop. Not a failure, so no modal and no red toast:
 				// telling the user their request "timed out" because they just
 				// pressed Cancel is simply wrong.
@@ -250,7 +257,7 @@ export function useInteractivePromptTool({
 			onBusyChange?.(false);
 		}
 		});
-	}, [apiBase, caseId, activeSegmentIndex, res, tolerance, includeInteraction, onLog, onBusyChange, onComplete, clearGestureState]);
+	}, [review, apiBase, caseId, activeSegmentIndex, res, tolerance, includeInteraction, onLog, onBusyChange, onComplete, clearGestureState]);
 
 	const submit = useCallback(async (pane: CinePane, pointWorld: Point3 | undefined, boxWorld?: [Point3, Point3], lasso?: { mask: Uint8Array; bbox: [[number, number], [number, number], [number, number]] }, scribble?: { mask: Uint8Array; bbox: [[number, number], [number, number], [number, number]] }, invertPolarity: boolean = false) => {
 		if (hasThickSliceSpacing(getSegmentationSpacing())) setThickSliceWarningFor(`${caseId}:${res}`);

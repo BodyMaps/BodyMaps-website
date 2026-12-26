@@ -8,6 +8,7 @@
 // GuidedFlowControls and rendered as fixed buttons in the toolbar ribbon,
 // rather than floating over the canvas here.
 import { useEffect, useId, useRef, useState } from "react";
+import { GuidedAction } from "./GuidedDialog";
 import { createPortal } from "react-dom";
 import type { SliceAnchor } from "../../helpers/viewer/useSliceAnchorPicker";
 import { markEscapeUsed } from "../../helpers/viewer/escapeUsed";
@@ -109,6 +110,7 @@ export function GuidedStepModal({
 			// Marks this backdrop as UI chrome rather than a canvas click;
 			// useSliceAnchorPicker's pointerdown listener ignores anything
 			// inside an element with this attribute (via closest()).
+			className="guided-backdrop"
 			data-guided-overlay="true"
 			style={{
 				position: "fixed",
@@ -118,9 +120,6 @@ export function GuidedStepModal({
 				alignItems: "center",
 				justifyContent: "center",
 				padding: 24,
-				background: "rgba(6, 7, 9, 0.55)",
-				backdropFilter: "blur(6px)",
-				WebkitBackdropFilter: "blur(6px)",
 				pointerEvents: "auto",
 				opacity: entered ? 1 : 0,
 				transition: `opacity ${ENTER_ANIM_MS}ms ease-out`,
@@ -132,6 +131,7 @@ export function GuidedStepModal({
 				// path renders its "No change" / error copy here, so also mark it
 				// as an alert for assistive tech (§11 a11y).
 				ref={cardRef}
+				className="guided-dialog"
 				role={busy ? "status" : "dialog"}
 				aria-modal={busy ? undefined : "true"}
 				aria-label={title}
@@ -141,13 +141,6 @@ export function GuidedStepModal({
 				style={{
 					width: 380,
 					maxWidth: "100%",
-					padding: "22px 24px",
-					borderRadius: 14,
-					background: "#1a1b1f",
-					border: "1px solid rgba(255,255,255,0.10)",
-					boxShadow: "0 24px 60px rgba(0,0,0,0.55)",
-					color: "#fff",
-					fontFamily: "\"Space Grotesk\", system-ui, sans-serif",
 					display: "flex",
 					flexDirection: "column",
 					gap: 12,
@@ -156,48 +149,14 @@ export function GuidedStepModal({
 					transform: entered ? "scale(1) translateY(0)" : "scale(0.96) translateY(6px)",
 					transition: `opacity ${ENTER_ANIM_MS}ms ease-out, transform ${ENTER_ANIM_MS}ms cubic-bezier(0.2, 0.8, 0.3, 1)`,
 				}}
-			>					<div style={{ fontSize: 17, fontWeight: 700, letterSpacing: "-0.01em" }}>{title}</div>
+			>
+				<div className="guided-dialog__title">{title}</div>
 					<div id={instructionId} role="alert" style={{ fontSize: 13, color: "rgba(255,255,255,0.68)", lineHeight: 1.5 }}>{instruction}</div>
 
 				<div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 4 }}>
-					<button
-						ref={primaryRef}
-						type="button"
-						onClick={onPrimary}
-						disabled={busy}
-						style={{
-							padding: "11px 16px",
-							borderRadius: 9,
-							border: "1px solid #002d72",
-							background: "#002d72",
-							color: "#ffffff",
-							fontWeight: 700,
-							fontSize: 13.5,
-							cursor: busy ? "default" : "pointer",
-							opacity: busy ? 0.65 : 1,
-							transition: "background 0.12s, opacity 0.12s",
-						}}
-					>
-						{primaryLabel}
-					</button>
+					<GuidedAction ref={primaryRef} onClick={onPrimary} disabled={busy}>{primaryLabel}</GuidedAction>
 					{secondaryLabel && onSecondary && (
-						<button
-							ref={secondaryRef}
-							type="button"
-							onClick={onSecondary}
-							style={{
-								padding: "8px 12px",
-								borderRadius: 9,
-								border: "1px solid rgba(255,255,255,0.14)",
-								background: "transparent",
-								color: "rgba(255,255,255,0.65)",
-								fontWeight: 600,
-								fontSize: 12.5,
-								cursor: "pointer",
-							}}
-						>
-							{secondaryLabel}
-						</button>
+						<GuidedAction secondary ref={secondaryRef} onClick={onSecondary}>{secondaryLabel}</GuidedAction>
 					)}
 				</div>
 			</div>

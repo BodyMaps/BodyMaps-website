@@ -1,3 +1,4 @@
+import { PreviewDismissed } from "../../helpers/viewer/maskPreview";
 import { useEffect, useRef, useState } from "react";
 import { ActionButton, MenuDivider } from "../viewer/FlyoutPrimitives";
 
@@ -5,7 +6,7 @@ const REFINE_TIMEOUT_MS = 60_000;
 
 interface Props {
 	classLabel: string;
-	refine: (signal: AbortSignal) => Promise<number>;
+	refine: (signal: AbortSignal, onReview: () => void) => Promise<number>;
 	onApplied?: () => void;
 }
 
@@ -91,7 +92,7 @@ export default function RefineFlyout({ classLabel, refine, onApplied }: Props) {
 			active.controller.abort();
 		}, REFINE_TIMEOUT_MS);
 		try {
-			const changedVoxels = await refine(active.controller.signal);
+			const changedVoxels = await refine(active.controller.signal, () => window.clearTimeout(deadline));
 			if (!mounted.current) return;
 			setRunning(false);
 			setChanged(changedVoxels > 0);
@@ -104,6 +105,7 @@ export default function RefineFlyout({ classLabel, refine, onApplied }: Props) {
 		} catch (e) {
 			if (!mounted.current) return;
 			setRunning(false);
+			if (e instanceof PreviewDismissed) return;
 			if (active.stopped === "timeout") setError(`The model took longer than ${REFINE_TIMEOUT_MS / 60000} minutes, so refining was stopped and nothing was changed. Try again in a moment.`);
 			else if (active.stopped !== "cancel") setError(refineErrorMessage(e));
 		} finally {

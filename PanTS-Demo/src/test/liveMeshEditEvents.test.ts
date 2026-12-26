@@ -1,3 +1,4 @@
+import { PreviewDismissed } from "../helpers/viewer/maskPreview";
 /**
  * The custom class 3D mesh rebuilds when an edit event names its class, so the
  * events have to name the class the edit changed, also on an undo made after
@@ -16,6 +17,7 @@ import vtkImageMarchingCubes from "@kitware/vtk.js/Filters/General/ImageMarching
 import {
 	deleteSegmentEverywhere,
 	extractSegmentSurface,
+	refineClassWithModel,
 	redoMaskEdit,
 	resetMaskEditHistory,
 	setActiveEditSegment,
@@ -102,10 +104,83 @@ describe("edit events name the class the edit changed", () => {
 		})));
 	}
 
+	it("waits for approval and commits only the displayed changes as one undoable edit", async () => {
+		scalars[1] = A;
+		scalars[2] = B;
+		scalars[3] = A;
+		stubModel([2, 3, 65]);
+		const original = scalars.slice();
+		await submitInteractiveSegmentPrompt("http://api.test", 17, A, {
+			pointLps: [0, 0, 0],
+			review: async preview => {
+				expect(events).toEqual([]);
+				expect(scalars).toEqual(original);
+				expect(preview).toMatchObject({ added: 1, removed: 1, kept: 1 });
+				expect([1, 2, 3, 65].map(i => preview.overlay[i])).toEqual([3, 0, 1, 2]);
+				expect(Array.from(preview.slices[2])).toEqual([1, 1, 0, 0, 0, 0, 0, 0]);
+				return true;
+			},
+		}, "low", A);
+		expect(events).toEqual([A]);
+		expect([1, 2, 3, 65].map(i => scalars[i])).toEqual([0, B, A, A]);
+		undoMaskEdit();
+		expect(scalars).toEqual(original);
+		redoMaskEdit();
+		expect(scalars[65]).toBe(A);
+	});
+
+	it("discards rejected clicks, releases the model lease and starts the next click fresh", async () => {
+		scalars[1] = A;
+		stubModel([1, 2]);
+		const click = () => submitInteractiveSegmentPrompt("http://api.test", 18, A, {
+			pointLps: [0, 0, 0], review: async () => false,
+		}, "low", A);
+		await expect(click()).rejects.toBeInstanceOf(PreviewDismissed);
+		await expect(click()).rejects.toBeInstanceOf(PreviewDismissed);
+		const calls = vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes("/18"));
+		const tokens = calls.map(([, init]) => JSON.parse(String(init?.body)).session_token);
+		expect(calls[1][0]).toMatch(/release$/);
+		expect(tokens[0]).toEqual(tokens[1]);
+		expect(tokens[2]).not.toEqual(tokens[0]);
+		undoMaskEdit();
+		expect(events).toEqual([]);
+		expect(scalars[1]).toBe(A);
+		expect(scalars[2]).toBe(0);
+	});
+
+	it("preserves the original mask on rejected refinement and skips unchanged proposals", async () => {
+		scalars[1] = A;
+		stubModel([2]);
+		const review = vi.fn(async () => false);
+		await expect(refineClassWithModel("http://api.test", 19, A, "low", review)).rejects.toBeInstanceOf(PreviewDismissed);
+		expect(review).toHaveBeenCalledOnce();
+		expect(scalars[1]).toBe(A);
+		expect(scalars[2]).toBe(0);
+		stubModel([1]);
+		expect(await refineClassWithModel("http://api.test", 19, A, "low", review)).toBe(0);
+		expect(review).toHaveBeenCalledOnce();
+		expect(events).toEqual([]);
+	});
+
+	it("refuses stale approvals and proposals fully blocked by another class", async () => {
+		scalars[1] = A;
+		stubModel([2]);
+		await expect(refineClassWithModel("http://api.test", 20, A, "low", async () => {
+			scalars[2] = B;
+			return true;
+		})).rejects.toThrow(/changed during review/);
+		const review = vi.fn(async () => true);
+		await expect(refineClassWithModel("http://api.test", 20, A, "low", review)).rejects.toThrow(/erase/);
+		expect(review).not.toHaveBeenCalled();
+		expect(scalars[1]).toBe(A);
+		expect(scalars[2]).toBe(B);
+		expect(events).toEqual([]);
+	});
+
 	it("reports the prompt's class on its undo and redo after the active class changed", async () => {
 		stubModel([1, 2, 3]);
 		setActiveEditSegment(A);
-		await submitInteractiveSegmentPrompt("http://api.test", 1, A, { pointLps: [0, 0, 0], include: true }, "low");
+		await submitInteractiveSegmentPrompt("http://api.test", 1, A, { pointLps: [0, 0, 0], review: async () => true }, "low");
 		expect(events).toEqual([A]);
 
 		setActiveEditSegment(B);
@@ -120,7 +195,7 @@ describe("edit events name the class the edit changed", () => {
 		scalars[2] = B;
 		stubModel([1, 2, 3]);
 		setActiveEditSegment(A);
-		await submitInteractiveSegmentPrompt("http://api.test", 1, A, { pointLps: [0, 0, 0], include: true }, "low");
+		await submitInteractiveSegmentPrompt("http://api.test", 1, A, { pointLps: [0, 0, 0], review: async () => true }, "low");
 		expect(scalars[2]).toBe(B);
 		undoMaskEdit();
 		expect(scalars[2]).toBe(B);
