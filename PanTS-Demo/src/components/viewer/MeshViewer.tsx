@@ -457,10 +457,13 @@ function CaseMeshViewer({ caseId, checkState, loading, opacity, crosshairMm, cus
         <Canvas
           camera={{ position: [0, 250, -650], fov: 45, near: 0.1, far: 5000 }}
           gl={{ preserveDrawingBuffer: true, antialias: true }}
-          frameloop="always"
+          // Drawn only when something changes: redrawing millions of see-through triangles nonstop froze the page.
+          // The camera controls, the framing and every prop change ask for a frame by themselves.
+          frameloop="demand"
           onCreated={(state) => {
             registerMeshRoot(state);
             state.gl.domElement.setAttribute("data-bodymaps-3d", "1");
+            state.gl.domElement.addEventListener("webglcontextrestored", () => state.invalidate());
           }}
         >
           <color attach="background" args={["#050505"]} />
