@@ -455,7 +455,7 @@ function CaseMeshViewer({ caseId, checkState, loading, opacity, crosshairMm, cus
           <button type="button" onClick={() => { focusAfterRetry.current = true; setCanvasAttempt(attempt => attempt + 1); }}>Retry 3D meshes</button>
         </div>}>
         <Canvas
-          camera={{ position: [0, 250, 650], fov: 45, near: 0.1, far: 5000 }}
+          camera={{ position: [0, 250, -650], fov: 45, near: 0.1, far: 5000 }}
           gl={{ preserveDrawingBuffer: true, antialias: true }}
           frameloop="always"
           onCreated={(state) => {
