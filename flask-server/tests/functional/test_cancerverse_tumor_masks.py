@@ -362,3 +362,31 @@ def test_current_prebuilt_meshes_are_served_and_old_ones_are_not(env, client, tm
     os.utime(prebuilt / "manifest.json", (os.path.getmtime(env["mask"]) - 500,) * 2)
     with env["app"].test_request_context():
         assert env["api"]._dataset_mesh_directory(CASE) != str(prebuilt)
+
+
+def test_a_case_stored_only_as_brotli_bundles_is_served_in_full(env, client, tmp_path, monkeypatch):
+    brotli = pytest.importorskip("brotli")
+    from constants import Constants
+    from services.mesh_generation import bake_case_meshes
+    from services.mesh_pack import build_mesh_pack, keep_only_brotli
+
+    monkeypatch.setattr(Constants, "CANCERVERSE_MESH_PATH", str(tmp_path))
+    monkeypatch.setenv("BODYMAPS_ENABLE_MESH_PACK", "1")
+    folder = tmp_path / CASE
+    bake_case_meshes(CASE, str(env["mask"]), str(folder), smooth=False)
+    originals = {path.name: path.read_bytes() for path in folder.glob("*.glb")}
+    build_mesh_pack(str(folder))
+    keep_only_brotli(str(folder))
+    os.utime(folder / "manifest.json", (os.path.getmtime(env["mask"]) + 500,) * 2)
+    assert {path.suffix for path in folder.iterdir()} == {".json", ".br"}
+
+    manifest = client.get(f"/api/cases/{CASE}/mesh-manifest").get_json()
+    shard = manifest["meshPack"]["shards"][0]
+    url = f"/api/cases/{CASE}/render_only/{shard['file']}"
+    packed = client.get(url, headers={"Accept-Encoding": "br"})
+    assert packed.headers["Content-Encoding"] == "br"
+    raw = client.get(url, headers={"Accept-Encoding": "identity"}).data
+    assert brotli.decompress(packed.data) == raw and len(raw) == shard["bytes"]
+    for name, data in originals.items():                 # the per-part fallback the viewer uses
+        assert client.get(f"/api/cases/{CASE}/render_only/{name}").data == data
+    assert {path.suffix for path in folder.iterdir()} == {".json", ".br"}, "nothing is written back"
