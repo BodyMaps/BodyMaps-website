@@ -12,6 +12,7 @@ import nibabel as nib
 import numpy as np
 from skimage import measure
 import trimesh
+from scipy import ndimage
 
 from constants import Constants
 from services.atomic_write import atomic_destination
@@ -191,15 +192,16 @@ def compute_global_center(data: np.ndarray, affine: np.ndarray) -> np.ndarray:
     meshes for one case can mix in the same cache without misalignment.
     Falls back to the full-volume center when the labelmap is empty.
     """
-    nz = np.where(data != 0)
+    # The bounding box alone: listing every labelled voxel's index costs far more.
+    box = ndimage.find_objects((data != 0).view(np.uint8))
 
-    if len(nz[0]) == 0:
+    if not box or box[0] is None:
         nx, ny, nzdim = data.shape[:3]
         mins = np.zeros(3, dtype=float)
         maxs = np.array([nx - 1, ny - 1, nzdim - 1], dtype=float)
     else:
-        mins = np.array([axis.min() for axis in nz], dtype=float)
-        maxs = np.array([axis.max() for axis in nz], dtype=float)
+        mins = np.array([axis.start for axis in box[0]], dtype=float)
+        maxs = np.array([axis.stop - 1 for axis in box[0]], dtype=float)
 
     corners = np.array(
         [
@@ -295,13 +297,17 @@ def _build_organ_mesh(
     label_id: int,
     global_center: np.ndarray,
     smooth: bool = True,
+    box: tuple | None = None,
 ) -> trimesh.Trimesh | None:
     """Marching-cubes one organ label into a cleaned, centered trimesh, smoothed
     unless smooth is False.
 
+    ``box`` is the label's bounding box (scipy.ndimage.find_objects). The surface
+    is the same with or without it; with it only that block is searched.
+
     Returns None when the label has no voxels in this case.
     """
-    mask = data == label_id
+    mask = (data if box is None else data[box]) == label_id
 
     if not mask.any():
         return None
@@ -317,6 +323,8 @@ def _build_organ_mesh(
     )
 
     verts_ijk -= 1.0  # undo padding
+    if box is not None:
+        verts_ijk += np.array([axis.start for axis in box], dtype=verts_ijk.dtype)
 
     verts_world = nib.affines.apply_affine(affine, verts_ijk)
     verts_three = nifti_world_to_three(verts_world)
@@ -395,9 +403,16 @@ def bake_case_meshes(
     """
     img, data = load_clean_label_data(label_nifti_path)
 
+    # A NIfTI volume arrives column-major and widened to int32. Reorder and narrow
+    # it once here, not again for every part on its way into marching cubes.
+    if data.min() >= 0 and data.max() <= 255:
+        data = np.ascontiguousarray(data, dtype=np.uint8)
+
     global_center = compute_global_center(data, img.affine)
     bounds = compute_volume_bounds_three(data.shape, img.affine)
-    present_labels = set(np.unique(data).astype(int).tolist())
+    # One pass gives every label's bounding box, so each part is meshed from its
+    # own block instead of searching the whole volume once per part.
+    boxes = {label: box for label, box in enumerate(ndimage.find_objects(data), start=1) if box is not None}
 
     os.makedirs(out_dir, exist_ok=True)
 
@@ -420,11 +435,11 @@ def bake_case_meshes(
         parts.setdefault(int(label), (f"cv_anatomy_{label}", meta["name"]))
 
     for label_id, (key, name) in parts.items():
-        if label_id not in present_labels:
+        if label_id not in boxes:
             continue
 
         smoothed = smooths_label(label_id, smooth)
-        mesh = _build_organ_mesh(data, img.affine, label_id, global_center, smooth=smoothed)
+        mesh = _build_organ_mesh(data, img.affine, label_id, global_center, smooth=smoothed, box=boxes[label_id])
         if mesh is None:
             continue
 

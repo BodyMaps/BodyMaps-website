@@ -336,7 +336,7 @@ def test_parts_named_in_the_mask_header_are_meshed_too(env, tmp_path):
     data = _label_volume()
     data[10:20, 32:40, 32:38] = 59                          # a part the organ catalog does not have
     image = nib.Nifti1Image(data, np.diag([0.8, 0.8, 2.0, 1.0]))
-    write_structures(image, {"59": {"name": "Left Psoas", "color": "#aa5500"}})
+    write_structures(image, {"59": {"name": "Left Psoas", "color": [170, 85, 0, 255]}})
     mask = tmp_path / "combined_labels.nii.gz"
     nib.save(image, str(mask))
 
