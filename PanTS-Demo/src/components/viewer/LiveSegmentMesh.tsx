@@ -57,6 +57,7 @@ export function LiveSegmentMesh({
         transparent
         opacity={opacity * (a / 255)}
         side={THREE.DoubleSide}
+        forceSinglePass
       />
     </mesh>
   );
