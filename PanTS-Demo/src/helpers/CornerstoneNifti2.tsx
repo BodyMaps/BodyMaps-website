@@ -17,6 +17,7 @@ import { addVolumeLabelmap } from "./viewer/addVolumeLabelmap";
 import { WHOLE_ORGAN_PART_IDS, wholeOrganDisplay } from "./viewer/wholeOrganDisplay";
 import { isGzipVolume, partsLayerVisibility } from "./viewer/partsLayer";
 import { createNiftiImageIdsAndCacheMetadata } from "./viewer/loadNiftiImageIds";
+import { coalesceSegmentationRenders } from "./coalesceSegmentationRenders";
 import { parallelPair } from './viewer/parallelVolumes';
 import { encodeSegmentationSavePayload } from "./viewer/segmentationSavePayload";
 import { gzipBytes } from "./viewer/gzipBytes";
@@ -627,6 +628,7 @@ export async function renderVisualization(ref1: HTMLDivElement, ref2: HTMLDivEle
         coreInit();
         niftiImageLoaderInit();
         cornerstoneToolsInit();
+        coalesceSegmentationRenders();
         _cornerstoneInited = true;
     }
     disposeVisualization();
@@ -3806,8 +3808,11 @@ export function getPresentSegmentIndices(): Set<number> | null {
     const value = Number(data[i]);
     if (Number.isFinite(value) && value >= 0) labels.add(value);
   }
-  _presentSegmentIndices = labels;
-  _presentSegmentIndicesVolume = volume;
+  // A labelmap still streaming in is incomplete, so it is read again next time.
+  if (volume.loadStatus?.loaded !== false) {
+    _presentSegmentIndices = labels;
+    _presentSegmentIndicesVolume = volume;
+  }
   return new Set(labels);
 }
 
@@ -6773,21 +6778,9 @@ export function levelTraceAtPoint(
   return { filledVoxels: changes.length };
 }
 export function isSegmentPresent(segmentIndex: number): boolean {
-  const volume = cache.getVolume(segmentationId);
-  const vm = volume?.voxelManager as any;
-  if (!volume || !vm) {
-    // Expected while the segmentation volume is still loading — not an error.
-    return false;
-  }
-  let data: ArrayLike<number> | undefined;
-  try { data = vm.getCompleteScalarDataArray?.(); } catch { /* fall through */ }
-  if (!data || !data.length) {
-    return false;
-  }
-  for (let i = 0; i < data.length; i++) {
-    if (data[i] === segmentIndex) return true;
-  }
-  return false;
+  // Called once per catalog organ, so it reads the shared one-pass result: going through the whole labelmap for each
+  // organ froze the page for seconds on a large scan.
+  return getPresentSegmentIndices()?.has(segmentIndex) ?? false;
 }
 export function hasSegmentationVolume(): boolean {
   return !!cache.getVolume(segmentationId);

@@ -69,6 +69,9 @@ function useOrganMaterials(
         transparent: opacity < 1,
         opacity,
         side: THREE.DoubleSide,
+        // Without this three.js draws a see-through double-sided part twice and rebuilds its shader
+        // settings on every frame, which freezes the page with a hundred or more parts.
+        forceSinglePass: true,
       });
       child.material = material;
       child.frustumCulled = true;
