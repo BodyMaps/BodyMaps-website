@@ -20,9 +20,9 @@ import {
 	volumeLoader,
 } from "@cornerstonejs/core";
 import {
-	cornerstoneNiftiImageLoader,
 	init as niftiInit,
 } from "@cornerstonejs/nifti-volume-loader";
+import { niftiImageLoader } from "./viewer/niftiImageLoader";
 import * as tools from "@cornerstonejs/tools";
 import { SegmentationRepresentations } from "@cornerstonejs/tools/enums";
 import type { Color, ColorLUT } from "@cornerstonejs/core/types";
@@ -285,7 +285,7 @@ async function ensureInit() {
 	await coreInit();
 	await tools.init();
 	await niftiInit();
-	imageLoader.registerImageLoader("nifti", cornerstoneNiftiImageLoader);
+	imageLoader.registerImageLoader("nifti", niftiImageLoader);
 	// Merge onto the existing defaults — replacing wholesale would drop font/background/
 	// shadow defaults and the value labels would stop rendering.
 	const defaultStyles = tools.annotation.config.style.getDefaultToolStyles();

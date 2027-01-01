@@ -1,6 +1,7 @@
 import { cache, init as coreInit, utilities as csCoreUtils, Enums, eventTarget, getRenderingEngine, imageLoader, metaData, RenderingEngine, setVolumesForViewports, volumeLoader } from "@cornerstonejs/core";
 import type { ColorLUT, Point2, Point3, Color } from "@cornerstonejs/core/types";
-import { cornerstoneNiftiImageLoader, init as niftiImageLoaderInit } from "@cornerstonejs/nifti-volume-loader";
+import { init as niftiImageLoaderInit } from "@cornerstonejs/nifti-volume-loader";
+import { niftiImageLoader } from "./viewer/niftiImageLoader";
 import * as cornerstoneTools from '@cornerstonejs/tools';
 import { init as cornerstoneToolsInit } from '@cornerstonejs/tools';
 import { SegmentationRepresentations } from "@cornerstonejs/tools/enums";
@@ -762,7 +763,7 @@ export async function renderVisualization(ref1: HTMLDivElement, ref2: HTMLDivEle
     context.engine = renderingEngine;
     currentRenderingEngine = renderingEngine;
 
-    imageLoader.registerImageLoader("nifti", cornerstoneNiftiImageLoader);
+    imageLoader.registerImageLoader("nifti", niftiImageLoader);
     // The CT stack either streams from a NIfTI URL (dataset cases / sessions) or is a
     // set of already-registered DICOM imageIds (local "open DICOM folder" flow).
     const [imageIds, segmentationImageIds] = await _awaitWithAbort(parallelPair(
