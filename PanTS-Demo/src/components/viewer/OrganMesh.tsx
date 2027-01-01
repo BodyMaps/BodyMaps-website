@@ -1,3 +1,4 @@
+import { invalidate } from "@react-three/fiber";
 import { useGLTF } from "@react-three/drei";
 import type { Color } from "@cornerstonejs/core/types";
 import { useEffect, useMemo, useRef } from "react";
@@ -78,6 +79,7 @@ function useOrganMaterials(
       created.push(material);
     });
     materialsRef.current = created;
+    invalidate();
     return () => {
       for (const material of created) material.dispose();
       materialsRef.current = [];
@@ -90,6 +92,8 @@ function useOrganMaterials(
     if (materialsRef.current.length === 0) return;
     applyMaterialProps(materialsRef.current, organId, opacity, color);
     for (const material of materialsRef.current) material.depthWrite = !shell;
+    // Changed in place, so React cannot see it: ask for the frame.
+    invalidate();
   }, [organId, opacity, color, shell]);
 }
 
