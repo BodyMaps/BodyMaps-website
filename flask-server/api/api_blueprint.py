@@ -59,7 +59,8 @@ from services.mesh_generation import (
     safe_filename,
     labelmap_revision,
 )
-from services.mesh_pack import advertised_shard, is_valid_shard_filename, pack_shards_are_fresh
+from services.mesh_pack import (advertised_shard, is_brotli_only, is_valid_shard_filename, pack_shards_are_fresh,
+                                read_packed_glb, read_shard)
 from services.pants_labelmap import viewer_labelmap_path as _source_viewer_labelmap_path
 from services.request_limits import trusted_client_ip
 from services.mount_health import get_monitor, mount_down_response, requires_dataset_mount
@@ -659,7 +660,8 @@ def _manifest_with_request_urls(manifest, pants_id, case_dir=None):
         try:
             # st_mtime_ns: second-granularity floats collide when a save +
             # re-bake land within the same wall-clock second.
-            url += f"?v={os.stat(os.path.join(resolved_dir, filename)).st_mtime_ns}"
+            versioned = "manifest.json" if is_brotli_only(manifest) else filename
+            url += f"?v={os.stat(os.path.join(resolved_dir, versioned)).st_mtime_ns}"
         except OSError:
             pass
         organ["url"] = url
@@ -870,6 +872,26 @@ def get_mesh_manifest(case_id):
     response.headers["Cache-Control"] = "no-cache"
     return response
 
+def _brotli_pack_response(manifest, case_dir, filename):
+    """A shard or a single GLB from a case stored only as Brotli shards, or None if it has no such file.
+
+    _dataset_mesh_directory only points at such a case while it is newer than the scan's mask.
+    """
+    if is_valid_shard_filename(filename):
+        if advertised_shard(manifest, filename) is None:
+            return None
+        if request.accept_encodings.quality("br") > 0:
+            response = send_file(os.path.join(case_dir, f"{filename}.br"),
+                                 mimetype="application/octet-stream", conditional=False)
+            response.headers["Content-Encoding"] = "br"
+        else:
+            response = Response(read_shard(case_dir, filename), mimetype="application/octet-stream")
+        response.vary.add("Accept-Encoding")
+        return response
+    data = read_packed_glb(manifest, case_dir, filename)
+    return None if data is None else Response(data, mimetype="model/gltf-binary")
+
+
 def _mesh_shard_is_current(display_id, manifest_path, mesh_path, expected_bytes):
     """Check the active mask and packed files without loading or downloading a labelmap."""
     try:
@@ -913,6 +935,12 @@ def get_mesh_file(display_id, filename):
                 else _dataset_mesh_directory(secure_filename(display_id)))
     mesh_path = os.path.join(case_dir, secure_filename(filename))
     mask_digits = "".join(ch for ch in str(display_id) if ch.isdigit())
+
+    stored = _read_manifest_or_none(os.path.join(case_dir, "manifest.json"))
+    if is_brotli_only(stored) and pack_shards_are_fresh(stored, case_dir):
+        response = _brotli_pack_response(stored, case_dir, secure_filename(filename))
+        if response is not None:
+            return response
 
     if is_pack_shard:
         # Shards are strictly precomputed; never trigger on-demand meshing here.
@@ -4975,6 +5003,15 @@ def _dataset_mesh_directory(folder):
     """
     if os.path.isfile(shared_annotations.shared_mask_path(folder)):
         return os.path.join(Constants.MESH_PATH, "shared", folder)
+    if folder.startswith("CV_") and Constants.CANCERVERSE_MESH_PATH:
+        prebuilt = os.path.join(Constants.CANCERVERSE_MESH_PATH, folder)
+        mask = _cancerverse_mask(folder)[1]
+        try:
+            # Older than the mask means built from a previous one: never serve it.
+            if mask and os.path.getmtime(os.path.join(prebuilt, "manifest.json")) >= os.path.getmtime(mask):
+                return prebuilt
+        except OSError:
+            pass
     return os.path.join(Constants.MESH_PATH, folder)
 
 

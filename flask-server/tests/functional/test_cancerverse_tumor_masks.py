@@ -326,3 +326,67 @@ def test_dataset_pack_preserves_auth_cache_policy_and_retires_old_urls(env, clie
     assert protected.get(url).status_code == 404
     assert "meshPack" not in protected.get(manifest_url).get_json()
     assert protected.get(manifest["organs"][0]["url"]).get_data().startswith(b"glTF")
+
+
+# ------------------------------------------------------------------- merged masks and pre-built meshes
+def test_parts_named_in_the_mask_header_are_meshed_too(env, tmp_path):
+    from services.mesh_generation import bake_case_meshes
+    from services.segmentation_metadata import write_structures
+
+    data = _label_volume()
+    data[10:20, 32:40, 32:38] = 59                          # a part the organ catalog does not have
+    image = nib.Nifti1Image(data, np.diag([0.8, 0.8, 2.0, 1.0]))
+    write_structures(image, {"59": {"name": "Left Psoas", "color": [170, 85, 0, 255]}})
+    mask = tmp_path / "combined_labels.nii.gz"
+    nib.save(image, str(mask))
+
+    manifest = bake_case_meshes(CASE, str(mask), str(tmp_path / "meshes"), smooth=False)
+    part = next(organ for organ in manifest["organs"] if organ["id"] == 59)
+    assert (part["key"], part["name"]) == ("cv_anatomy_59", "Left Psoas")
+    assert (tmp_path / "meshes" / "cv_anatomy_59.glb").is_file()
+    assert {organ["id"] for organ in manifest["organs"]} == {33, 36, 59}
+
+
+def test_current_prebuilt_meshes_are_served_and_old_ones_are_not(env, client, tmp_path, monkeypatch):
+    from constants import Constants
+    from services.mesh_generation import bake_case_meshes
+
+    monkeypatch.setattr(Constants, "CANCERVERSE_MESH_PATH", str(tmp_path))
+    prebuilt = tmp_path / CASE
+    bake_case_meshes(CASE, str(env["mask"]), str(prebuilt), smooth=False)
+    os.utime(prebuilt / "manifest.json", (os.path.getmtime(env["mask"]) + 500,) * 2)
+    with env["app"].test_request_context():
+        assert env["api"]._dataset_mesh_directory(CASE) == str(prebuilt)
+    assert client.get(f"/api/cases/{CASE}/mesh-manifest").status_code == 200
+
+    os.utime(prebuilt / "manifest.json", (os.path.getmtime(env["mask"]) - 500,) * 2)
+    with env["app"].test_request_context():
+        assert env["api"]._dataset_mesh_directory(CASE) != str(prebuilt)
+
+
+def test_a_case_stored_only_as_brotli_bundles_is_served_in_full(env, client, tmp_path, monkeypatch):
+    brotli = pytest.importorskip("brotli")
+    from constants import Constants
+    from services.mesh_generation import bake_case_meshes
+    from services.mesh_pack import build_mesh_pack, keep_only_brotli
+
+    monkeypatch.setattr(Constants, "CANCERVERSE_MESH_PATH", str(tmp_path))
+    monkeypatch.setenv("BODYMAPS_ENABLE_MESH_PACK", "1")
+    folder = tmp_path / CASE
+    bake_case_meshes(CASE, str(env["mask"]), str(folder), smooth=False)
+    originals = {path.name: path.read_bytes() for path in folder.glob("*.glb")}
+    build_mesh_pack(str(folder))
+    keep_only_brotli(str(folder))
+    os.utime(folder / "manifest.json", (os.path.getmtime(env["mask"]) + 500,) * 2)
+    assert {path.suffix for path in folder.iterdir()} == {".json", ".br"}
+
+    manifest = client.get(f"/api/cases/{CASE}/mesh-manifest").get_json()
+    shard = manifest["meshPack"]["shards"][0]
+    url = f"/api/cases/{CASE}/render_only/{shard['file']}"
+    packed = client.get(url, headers={"Accept-Encoding": "br"})
+    assert packed.headers["Content-Encoding"] == "br"
+    raw = client.get(url, headers={"Accept-Encoding": "identity"}).data
+    assert brotli.decompress(packed.data) == raw and len(raw) == shard["bytes"]
+    for name, data in originals.items():                 # the per-part fallback the viewer uses
+        assert client.get(f"/api/cases/{CASE}/render_only/{name}").data == data
+    assert {path.suffix for path in folder.iterdir()} == {".json", ".br"}, "nothing is written back"

@@ -9,6 +9,7 @@ per-file fallback on any missing, stale, or corrupted shard.
 
 from __future__ import annotations
 
+import functools
 import gzip
 import hashlib
 import json
@@ -325,6 +326,64 @@ def remove_mesh_pack(case_dir: str | Path) -> None:
                 Path(tmp).write_text(json.dumps(manifest, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
 
 
+def is_brotli_only(manifest: dict[str, Any] | None) -> bool:
+    """True for a case stored as Brotli shards alone: no GLB, .bin or .gz files on disk."""
+    pack = (manifest or {}).get("meshPack")
+    return isinstance(pack, dict) and pack.get("version") == MESH_PACK_VERSION and pack.get("storage") == "br"
+
+
+def keep_only_brotli(case_dir: str | Path) -> None:
+    """Drop every copy of a verified pack except the Brotli shards.
+
+    Call after build_mesh_pack. Each .br is checked to decompress to exactly its shard before the
+    manifest is switched over, and files are removed only after that.
+    """
+    if brotli is None:
+        raise RuntimeError("brotli is required to store a case as Brotli shards")
+    case_path = Path(case_dir)
+    manifest_path = case_path / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    pack = manifest["meshPack"]
+    redundant: list[Path] = []
+    for shard in pack["shards"]:
+        raw_path = case_path / shard["file"]
+        br_path = Path(f"{raw_path}.br")
+        if not br_path.is_file():  # build skips a variant that barely shrinks
+            br_path.write_bytes(brotli.compress(raw_path.read_bytes(), quality=6))
+        packed = br_path.read_bytes()
+        if _sha256_bytes(brotli.decompress(packed)) != shard["sha256"]:
+            raise ValueError(f"Brotli copy of {shard['file']} does not match the shard")
+        shard["encodedBytes"] = {"raw": shard["bytes"], "br": len(packed)}
+        redundant += [raw_path, Path(f"{raw_path}.gz")]
+        redundant += [case_path / entry["file"] for entry in shard["entries"]]
+    pack["storage"] = "br"
+    with atomic_destination(str(manifest_path), suffix=".part") as tmp:
+        Path(tmp).write_text(json.dumps(manifest, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    for path in redundant:
+        path.unlink(missing_ok=True)
+
+
+@functools.lru_cache(maxsize=4)
+def _decompressed(path: str, mtime_ns: int) -> bytes:
+    return brotli.decompress(Path(path).read_bytes())
+
+
+def read_shard(case_dir: str | Path, shard_file: str) -> bytes:
+    """The uncompressed bytes of a Brotli-only shard."""
+    path = Path(case_dir) / f"{shard_file}.br"
+    return _decompressed(str(path), path.stat().st_mtime_ns)
+
+
+def read_packed_glb(manifest: dict[str, Any], case_dir: str | Path, filename: str) -> bytes | None:
+    """One part's GLB cut out of a Brotli-only pack, or None when the pack has no such file."""
+    for shard in manifest["meshPack"]["shards"]:
+        for entry in shard["entries"]:
+            if entry["file"] == filename and advertised_shard(manifest, shard["file"]):
+                raw = read_shard(case_dir, shard["file"])
+                return raw[entry["offset"] : entry["offset"] + entry["length"]]
+    return None
+
+
 def pack_shards_are_fresh(manifest: dict[str, Any], case_dir: str | Path) -> bool:
     """Return True iff meshPack is valid, complete, and at least as new as every organ GLB."""
     pack = manifest.get("meshPack")
@@ -335,6 +394,7 @@ def pack_shards_are_fresh(manifest: dict[str, Any], case_dir: str | Path) -> boo
         return False
 
     case_path = Path(case_dir)
+    brotli_only = is_brotli_only(manifest)
     organ_files = {int(o["id"]): _organ_glb_filename(o) for o in manifest.get("organs", []) if isinstance(o, dict) and "id" in o}
     covered: set[int] = set()
     oldest_shard_mtime: float | None = None
@@ -345,12 +405,13 @@ def pack_shards_are_fresh(manifest: dict[str, Any], case_dir: str | Path) -> boo
         shard_file = str(shard.get("file") or "")
         if not advertised_shard(manifest, shard_file):
             return False
-        shard_path = case_path / shard_file
+        shard_path = case_path / (f"{shard_file}.br" if brotli_only else shard_file)
         try:
             st = shard_path.stat()
         except OSError:
             return False
-        if st.st_size != int(shard.get("bytes", -1)):
+        expected = (shard.get("encodedBytes") or {}).get("br") if brotli_only else shard.get("bytes")
+        if st.st_size != int(expected if expected is not None else -1):
             return False
         oldest_shard_mtime = st.st_mtime if oldest_shard_mtime is None else min(oldest_shard_mtime, st.st_mtime)
         for entry in shard.get("entries") or []:
@@ -363,6 +424,8 @@ def pack_shards_are_fresh(manifest: dict[str, Any], case_dir: str | Path) -> boo
 
     if covered != set(organ_files.keys()) or oldest_shard_mtime is None:
         return False
+    if brotli_only:
+        return True
 
     # If any individual GLB was re-baked after the shards were built, treat the pack as stale.
     for filename in organ_files.values():

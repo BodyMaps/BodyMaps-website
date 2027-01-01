@@ -60,6 +60,12 @@ class Constants:
     PROJECT_DATASET_PATH = os.environ.get('PROJECT_DATASET_PATH')
     PERMISSIONS_DIR = os.environ.get('PERMISSIONS_DIR', "/home/visitor/data")
     MESH_PATH = os.environ.get('MESH_PATH', os.path.join(PERMISSIONS_DIR, "render_only"))
+    # Meshes pre-built for the whole CancerVerse set, kept beside the dataset on the shared
+    # drive. The site only reads them; a scan without a current one is baked into MESH_PATH.
+    CANCERVERSE_MESH_PATH = os.environ.get(
+        'CANCERVERSE_MESH_PATH',
+        os.path.join(CANCERVERSE_PATH, "render_only") if CANCERVERSE_PATH else None,
+    )
     CASE_QUALITY_MANIFEST = os.environ.get('BODYMAPS_CASE_QUALITY_MANIFEST')
     THUMBNAIL_VISION_MODEL = os.environ.get(
         'BODYMAPS_THUMBNAIL_VISION_MODEL',

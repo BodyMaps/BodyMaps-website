@@ -85,6 +85,7 @@ def manifest_state(case_dir: str, mask_path: str, refresh_legacy: bool) -> str:
     """'ok' (nothing to do), 'missing', 'incomplete', 'stale' (the mask is newer) or 'legacy'."""
     from services.label_scheme import SCHEME
     from services.mesh_generation import organ_glb_filename
+    from services.mesh_pack import is_brotli_only, pack_shards_are_fresh
 
     manifest_path = os.path.join(case_dir, "manifest.json")
     if not os.path.isfile(manifest_path):
@@ -95,7 +96,8 @@ def manifest_state(case_dir: str, mask_path: str, refresh_legacy: bool) -> str:
         organs = manifest["organs"]
         if not isinstance(organs, list) or not isinstance(manifest.get("bounds"), dict):
             return "incomplete"
-        if any(not os.path.isfile(os.path.join(case_dir, organ_glb_filename(organ))) for organ in organs):
+        packed = is_brotli_only(manifest) and pack_shards_are_fresh(manifest, case_dir)
+        if not packed and any(not os.path.isfile(os.path.join(case_dir, organ_glb_filename(organ))) for organ in organs):
             return "incomplete"
     except (OSError, ValueError, KeyError, TypeError):
         return "incomplete"
