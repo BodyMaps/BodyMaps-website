@@ -16,6 +16,7 @@ import trimesh
 from constants import Constants
 from services.atomic_write import atomic_destination
 from services.label_scheme import PANTS_TO_VIEWER, SCHEME as LABEL_SCHEME, VIEWER_LABELS
+from services.segmentation_metadata import read_structures
 from utils import *
 
 
@@ -412,7 +413,13 @@ def bake_case_meshes(
         "labelScheme": LABEL_SCHEME,
     }
 
-    for label_id, meta in LABELS.items():
+    # Catalog organs, then the parts the mask names in its own header (merged
+    # CancerVerse anatomy, structures added in the editor).
+    parts = {label_id: (meta["key"], meta["name"]) for label_id, meta in LABELS.items()}
+    for label, meta in read_structures(nib.load(label_nifti_path)).items():
+        parts.setdefault(int(label), (f"cv_anatomy_{label}", meta["name"]))
+
+    for label_id, (key, name) in parts.items():
         if label_id not in present_labels:
             continue
 
@@ -421,14 +428,14 @@ def bake_case_meshes(
         if mesh is None:
             continue
 
-        filename = f"{safe_filename(meta['key'])}.glb"
+        filename = f"{safe_filename(key)}.glb"
         _write_atomic(os.path.join(out_dir, filename), mesh_to_glb_bytes(mesh, include_normals=smoothed))
 
         manifest["organs"].append(
             {
                 "id": label_id,
-                "key": meta["key"],
-                "name": meta["name"],
+                "key": key,
+                "name": name,
                 # The browser resolves this against the public viewer origin.
                 # Avoid embedding the backend's internal HTTP origin, which a
                 # public HTTPS page correctly blocks as mixed content.

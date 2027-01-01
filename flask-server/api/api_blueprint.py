@@ -4975,6 +4975,15 @@ def _dataset_mesh_directory(folder):
     """
     if os.path.isfile(shared_annotations.shared_mask_path(folder)):
         return os.path.join(Constants.MESH_PATH, "shared", folder)
+    if folder.startswith("CV_") and Constants.CANCERVERSE_MESH_PATH:
+        prebuilt = os.path.join(Constants.CANCERVERSE_MESH_PATH, folder)
+        mask = _cancerverse_mask(folder)[1]
+        try:
+            # Older than the mask means built from a previous one: never serve it.
+            if mask and os.path.getmtime(os.path.join(prebuilt, "manifest.json")) >= os.path.getmtime(mask):
+                return prebuilt
+        except OSError:
+            pass
     return os.path.join(Constants.MESH_PATH, folder)
 
 

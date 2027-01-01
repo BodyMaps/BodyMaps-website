@@ -326,3 +326,39 @@ def test_dataset_pack_preserves_auth_cache_policy_and_retires_old_urls(env, clie
     assert protected.get(url).status_code == 404
     assert "meshPack" not in protected.get(manifest_url).get_json()
     assert protected.get(manifest["organs"][0]["url"]).get_data().startswith(b"glTF")
+
+
+# ------------------------------------------------------------------- merged masks and pre-built meshes
+def test_parts_named_in_the_mask_header_are_meshed_too(env, tmp_path):
+    from services.mesh_generation import bake_case_meshes
+    from services.segmentation_metadata import write_structures
+
+    data = _label_volume()
+    data[10:20, 32:40, 32:38] = 59                          # a part the organ catalog does not have
+    image = nib.Nifti1Image(data, np.diag([0.8, 0.8, 2.0, 1.0]))
+    write_structures(image, {"59": {"name": "Left Psoas", "color": "#aa5500"}})
+    mask = tmp_path / "combined_labels.nii.gz"
+    nib.save(image, str(mask))
+
+    manifest = bake_case_meshes(CASE, str(mask), str(tmp_path / "meshes"), smooth=False)
+    part = next(organ for organ in manifest["organs"] if organ["id"] == 59)
+    assert (part["key"], part["name"]) == ("cv_anatomy_59", "Left Psoas")
+    assert (tmp_path / "meshes" / "cv_anatomy_59.glb").is_file()
+    assert {organ["id"] for organ in manifest["organs"]} == {33, 36, 59}
+
+
+def test_current_prebuilt_meshes_are_served_and_old_ones_are_not(env, client, tmp_path, monkeypatch):
+    from constants import Constants
+    from services.mesh_generation import bake_case_meshes
+
+    monkeypatch.setattr(Constants, "CANCERVERSE_MESH_PATH", str(tmp_path))
+    prebuilt = tmp_path / CASE
+    bake_case_meshes(CASE, str(env["mask"]), str(prebuilt), smooth=False)
+    os.utime(prebuilt / "manifest.json", (os.path.getmtime(env["mask"]) + 500,) * 2)
+    with env["app"].test_request_context():
+        assert env["api"]._dataset_mesh_directory(CASE) == str(prebuilt)
+    assert client.get(f"/api/cases/{CASE}/mesh-manifest").status_code == 200
+
+    os.utime(prebuilt / "manifest.json", (os.path.getmtime(env["mask"]) - 500,) * 2)
+    with env["app"].test_request_context():
+        assert env["api"]._dataset_mesh_directory(CASE) != str(prebuilt)
