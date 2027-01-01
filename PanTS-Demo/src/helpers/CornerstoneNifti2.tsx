@@ -19,6 +19,7 @@ import { WHOLE_ORGAN_PART_IDS, wholeOrganDisplay } from "./viewer/wholeOrganDisp
 import { isGzipVolume, partsLayerVisibility } from "./viewer/partsLayer";
 import { createNiftiImageIdsAndCacheMetadata } from "./viewer/loadNiftiImageIds";
 import { coalesceSegmentationRenders } from "./coalesceSegmentationRenders";
+import { keepPixelsOnSamplerChange } from "./viewer/keepPixelsOnSamplerChange";
 import { parallelPair } from './viewer/parallelVolumes';
 import { encodeSegmentationSavePayload } from "./viewer/segmentationSavePayload";
 import { gzipBytes } from "./viewer/gzipBytes";
@@ -630,6 +631,7 @@ export async function renderVisualization(ref1: HTMLDivElement, ref2: HTMLDivEle
         niftiImageLoaderInit();
         cornerstoneToolsInit();
         coalesceSegmentationRenders();
+        keepPixelsOnSamplerChange();
         _cornerstoneInited = true;
     }
     disposeVisualization();
@@ -3805,9 +3807,16 @@ export function getPresentSegmentIndices(): Set<number> | null {
   try { data = vm.getCompleteScalarDataArray?.(); } catch { return null; }
   if (!data) return null;
   const labels = new Set<number>([0]);
-  for (let i = 0; i < data.length; i++) {
-    const value = Number(data[i]);
-    if (Number.isFinite(value) && value >= 0) labels.add(value);
+  if (data instanceof Uint8Array) {
+    // A large mask has hundreds of millions of voxels: a flag per label is many times faster than a Set per voxel.
+    const seen = new Uint8Array(256);
+    for (let i = 0; i < data.length; i++) seen[data[i]] = 1;
+    for (let value = 1; value < 256; value++) if (seen[value]) labels.add(value);
+  } else {
+    for (let i = 0; i < data.length; i++) {
+      const value = Number(data[i]);
+      if (Number.isFinite(value) && value >= 0) labels.add(value);
+    }
   }
   // A labelmap still streaming in is incomplete, so it is read again next time.
   if (volume.loadStatus?.loaded !== false) {
