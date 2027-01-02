@@ -28,6 +28,17 @@ function lockedLabels() {
 afterEach(() => vi.restoreAllMocks());
 
 describe("brush masking scope", () => {
+	it("does not read the labelmap to unlock when nothing was ever locked", () => {
+		const volume = mockVolume(new Uint8Array(N));
+		vi.spyOn(cache, "getVolume").mockReturnValue(volume as never);
+		const locked = lockedLabels();
+
+		setBrushMaskingScope("all");
+
+		expect(volume.voxelManager.getCompleteScalarDataArray).not.toHaveBeenCalled();
+		expect(locked.size).toBe(0);
+	});
+
 	it("reads the labelmap once, however often the scope changes", () => {
 		const data = new Uint8Array(N);
 		data[5] = 60; // above the colour table: only a read of the volume finds it

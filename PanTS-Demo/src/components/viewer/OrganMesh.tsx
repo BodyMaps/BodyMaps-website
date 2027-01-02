@@ -33,11 +33,9 @@ export const rgbToHex = (r: number, g: number, b: number, _a: number) =>
 
 function applyMaterialProps(
   materials: THREE.MeshStandardMaterial[],
-  organId: number,
   opacity: number,
-  color?: Color,
+  hex: string,
 ) {
-  const hex = rgbToHex(...(color ?? segmentation_category_colors[organId] ?? [200, 200, 200, 255]));
   const transparent = opacity < 1;
   for (const material of materials) {
     material.color.set(hex);
@@ -57,10 +55,12 @@ function useOrganMaterials(
   shell = false,
 ) {
   const materialsRef = useRef<THREE.MeshStandardMaterial[]>([]);
+  // The effects follow the colour itself, not the array holding it: the page hands out new arrays on every
+  // slice scrolled, and each one redrew every organ.
+  const hex = rgbToHex(...(color ?? segmentation_category_colors[organId] ?? [200, 200, 200, 255]));
 
   useEffect(() => {
     const created: THREE.MeshStandardMaterial[] = [];
-    const hex = rgbToHex(...(color ?? segmentation_category_colors[organId] ?? [200, 200, 200, 255]));
     object.traverse((child) => {
       if (!(child instanceof THREE.Mesh)) return;
       const material = new THREE.MeshStandardMaterial({
@@ -90,11 +90,11 @@ function useOrganMaterials(
 
   useEffect(() => {
     if (materialsRef.current.length === 0) return;
-    applyMaterialProps(materialsRef.current, organId, opacity, color);
+    applyMaterialProps(materialsRef.current, opacity, hex);
     for (const material of materialsRef.current) material.depthWrite = !shell;
     // Changed in place, so React cannot see it: ask for the frame.
     invalidate();
-  }, [organId, opacity, color, shell]);
+  }, [opacity, hex, shell]);
 }
 
 export function OrganMesh({ organ, visible, opacity = 1, color, shell, behind, onLoaded }: OrganMeshProps) {

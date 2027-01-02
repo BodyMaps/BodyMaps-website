@@ -1,5 +1,5 @@
 import { Bounds, OrbitControls, useBounds, useGLTF } from "@react-three/drei";
-import { Canvas, useThree } from "@react-three/fiber";
+import { Canvas, useThree, type RootState } from "@react-three/fiber";
 import { registerMeshRoot } from "../../helpers/viewer/meshCapture";
 import { Component, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Box3, Group, Object3D, Vector3 } from "three";
@@ -8,7 +8,7 @@ import { cornerstoneLpsMmToThree, type Vec3 } from "../../helpers/utils";
 import type { MeshManifest } from "../../types";
 import { OrganMesh, PackedOrganMesh } from "./OrganMesh";
 import { disposeSceneResources, streamMeshPack } from "../../helpers/viewer/meshPackLoader";
-import { SceneCrosshair3D } from "./SceneCrosshair3D";
+import { CrosshairCamera, CrosshairOverlay, type CrosshairView } from "./CrosshairOverlay";
 import type { Color } from "@cornerstonejs/core/types";
 import { LiveSegmentMesh } from "./LiveSegmentMesh";
 import type { CheckBoxData } from "../../types";
@@ -16,6 +16,18 @@ import ErrorBoundary from "../ErrorBoundary";
 import { IconCube } from "@tabler/icons-react";
 import { BONE_COLOR, isBone, isFocusViewAsked, partLooks, type ViewName } from "../../helpers/viewer/anatomySystems";
 import "./MeshViewer.css";
+
+// The 3D library resizes, and so redraws every organ, each time this component renders, even when the size is the
+// same. It renders on every slice scrolled, so only real size changes are let through.
+function ignoreUnchangedSize({ get, set }: RootState) {
+  const resize = get().setSize;
+  set({
+    setSize: (width, height, top = 0, left = 0) => {
+      const size = get().size;
+      if (size.width !== width || size.height !== height || size.top !== top || size.left !== left) resize(width, height, top, left);
+    },
+  });
+}
 
 type MeshLoadState = "queued" | "loading" | "loaded" | "failed";
 const MAX_CONCURRENT_MESH_LOADS = 2;
@@ -214,6 +226,8 @@ function CaseMeshViewer({ caseId, checkState, loading, opacity, crosshairMm, cus
   // reach into a disposed WebGL context.
   useEffect(() => () => registerMeshRoot(null), []);
 
+  const crosshairView = useRef<CrosshairView | null>(null);
+  const drawCrosshair = useRef<() => void>(() => {});
   const crosshairPosition = useMemo(() => {
     if (!manifest || !crosshairMm) return null;
     return cornerstoneLpsMmToThree(crosshairMm, manifest.center);
@@ -463,6 +477,7 @@ function CaseMeshViewer({ caseId, checkState, loading, opacity, crosshairMm, cus
           onCreated={(state) => {
             registerMeshRoot(state);
             state.gl.domElement.setAttribute("data-bodymaps-3d", "1");
+            ignoreUnchangedSize(state);
             state.gl.domElement.addEventListener("webglcontextrestored", () => state.invalidate());
           }}
         >
@@ -528,11 +543,10 @@ function CaseMeshViewer({ caseId, checkState, loading, opacity, crosshairMm, cus
                 ))}
               </group>
             </Bounds>
-            {crosshairPosition && manifest.bounds && (
-              <SceneCrosshair3D position={crosshairPosition} bounds={manifest.bounds} />
-            )}
+          <CrosshairCamera viewRef={crosshairView} drawRef={drawCrosshair} />
           <OrbitControls makeDefault />
         </Canvas>
+        <CrosshairOverlay position={crosshairPosition} bounds={manifest.bounds} viewRef={crosshairView} drawRef={drawCrosshair} />
         <div className="mesh-viewer-status">
           <span role="status" aria-live="polite">
             {organs.length === 0 ? "No 3D meshes available." : `${loadedCount} of ${organs.length} meshes loaded.`}
