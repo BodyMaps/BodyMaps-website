@@ -1345,23 +1345,6 @@
   transition: transform 0.3s ease;
 }
 
-.vp-progress__fill.is-finalizing {
-  transform: none;
-  animation: vp-pulse 1s ease-in-out infinite;
-}
-
-@keyframes vp-pulse {
-
-  0%,
-  100% {
-    opacity: 1;
-  }
-
-  50% {
-    opacity: 0.45;
-  }
-}
-
 /* ---- Organs / Class Map panel (left side) ---- */
 /* Docked left of the stage (in flow). Hidden with display (not a slide transform)
    so it keeps its mounted state without occupying space when closed. */
