@@ -24,6 +24,25 @@ export function registerMeshRoot(state: RootState | null): void {
   meshRoot = state;
 }
 
+let meshOverlay: HTMLCanvasElement | null = null;
+
+/** The 2D layer drawn over the 3D view (the crosshair), so that a snapshot includes it. */
+export function registerMeshOverlay(canvas: HTMLCanvasElement | null): void {
+  meshOverlay = canvas;
+}
+
+function withOverlay(view: HTMLCanvasElement): HTMLCanvasElement {
+  if (!meshOverlay?.width) return view;
+  const both = document.createElement("canvas");
+  both.width = view.width;
+  both.height = view.height;
+  const context = both.getContext("2d");
+  if (!context) return view;
+  context.drawImage(view, 0, 0);
+  context.drawImage(meshOverlay, 0, 0, view.width, view.height);
+  return both;
+}
+
 /**
  * A PNG data URL of the current 3D view, or null when no mesh pane is mounted
  * (single-view layouts, a case whose meshes have not loaded) or the readback
@@ -34,7 +53,7 @@ export function captureMeshCanvas(): string | null {
   try {
     const { gl, scene, camera } = meshRoot;
     gl.render(scene, camera);
-    return gl.domElement.toDataURL("image/png");
+    return withOverlay(gl.domElement).toDataURL("image/png");
   } catch (error) {
     console.warn("[BodyMaps AI] 3D readback failed", error);
     return null;

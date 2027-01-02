@@ -7073,7 +7073,12 @@ export function buildMaskFilter(area: MaskingArea, ids: number[]): MaskFilter {
 // Locks/unlocks segments for the BRUSH based on the current global masking
 // selection (not just "lock everything except active"): "everywhere" unlocks
 // all; inside/outside-segment(s) mirrors what maskFilter does for other tools.
+// Whether any class has been locked yet. Until one has, "paint everywhere" has nothing to unlock, and finding out
+// which classes exist means reading every voxel of the scan.
+let _brushHasLocked = false;
+
 function _applyBrushLockState(activeIndex: number, unlockedIds: number[] | "all") {
+  if (unlockedIds === "all" && !_brushHasLocked) return;
   try {
     let maxSeen = 0;
     const present = getPresentSegmentIndices();
@@ -7088,6 +7093,7 @@ function _applyBrushLockState(activeIndex: number, unlockedIds: number[] | "all"
     for (let i = 0; i <= upper; i++) {
       const isUnlocked = i === activeIndex || unlockedIds === "all" || unlockedSet!.has(i);
       segmentation.segmentLocking.setSegmentIndexLocked(segmentationId, i, !isUnlocked);
+      if (!isUnlocked) _brushHasLocked = true;
     }
   } catch {
     /* segmentation not loaded yet */

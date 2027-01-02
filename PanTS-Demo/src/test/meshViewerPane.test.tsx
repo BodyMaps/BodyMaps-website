@@ -33,7 +33,7 @@ vi.mock("../helpers/viewer/meshCapture", () => ({ registerMeshRoot: vi.fn() }));
 vi.mock("../components/viewer/LiveSegmentMesh", () => ({
   LiveSegmentMesh: ({ segmentIndex, maskRevision }: { segmentIndex: number; maskRevision?: number }) => <span data-testid={`live-${segmentIndex}`} data-revision={maskRevision ?? 0} />,
 }));
-vi.mock("../components/viewer/SceneCrosshair3D", () => ({ SceneCrosshair3D: () => <span data-testid="crosshair" /> }));
+vi.mock("../components/viewer/CrosshairOverlay", () => ({ CrosshairCamera: () => null, CrosshairOverlay: () => <span data-testid="crosshair" /> }));
 vi.mock("../components/viewer/OrganMesh", async () => {
   const { useEffect } = await import("react");
   return { OrganMesh: ({ organ, onLoaded }: { organ: { id: number }; onLoaded: (id: number) => void }) => {

@@ -28,7 +28,7 @@ vi.mock("../helpers/constants", () => ({ APP_CONSTANTS: { API_ORIGIN: "" } }));
 vi.mock("../helpers/utils", () => ({ cornerstoneLpsMmToThree: (position: number[]) => position }));
 vi.mock("../helpers/viewer/meshCapture", () => ({ registerMeshRoot: vi.fn() }));
 vi.mock("../components/viewer/LiveSegmentMesh", () => ({ LiveSegmentMesh: () => null }));
-vi.mock("../components/viewer/SceneCrosshair3D", () => ({ SceneCrosshair3D: () => <span data-testid="crosshair" /> }));
+vi.mock("../components/viewer/CrosshairOverlay", () => ({ CrosshairCamera: () => null, CrosshairOverlay: () => <span data-testid="crosshair" /> }));
 vi.mock("../components/viewer/OrganMesh", async () => {
   const { useEffect } = await import("react");
   return { OrganMesh: ({ organ, visible, onLoaded }: {
