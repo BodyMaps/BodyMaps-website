@@ -9,13 +9,10 @@ vi.mock("@cornerstonejs/core", () => ({
 	utilities: { VoxelManager: { createImageVoxelManager: ({ scalarData }: { scalarData: Int16Array }) => ({ getScalarData: () => scalarData }) } },
 	Enums: { MetadataModules: {} },
 }));
-vi.mock("@cornerstonejs/nifti-volume-loader", () => ({
-	Enums: { Events: { NIFTI_VOLUME_PROGRESS: "progress" } },
-	helpers: { modalityScaleNifti: (_header: unknown, image: ArrayBuffer) => ({ scalarData: new Int16Array(image) }) },
-}));
+vi.mock("@cornerstonejs/nifti-volume-loader", () => ({ Enums: { Events: { NIFTI_VOLUME_PROGRESS: "progress" } } }));
 vi.mock("nifti-reader-js", () => ({
 	isNIFTI: (buffer: ArrayBuffer) => buffer.byteLength === 16,
-	readHeader: () => ({}),
+	readHeader: () => ({ datatypeCode: 4, scl_slope: 0, scl_inter: 0, dims: [3, 2, 2, 2] }),
 	readImage: (_header: unknown, buffer: ArrayBuffer) => buffer,
 }));
 

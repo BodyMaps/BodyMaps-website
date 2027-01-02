@@ -8,6 +8,7 @@ import { cornerstoneLpsMmToThree, type Vec3 } from "../../helpers/utils";
 import type { MeshManifest } from "../../types";
 import { OrganMesh, PackedOrganMesh } from "./OrganMesh";
 import { disposeSceneResources, streamMeshPack } from "../../helpers/viewer/meshPackLoader";
+import { MeshDetail } from "./MeshDetail";
 import { CrosshairCamera, CrosshairOverlay, type CrosshairView } from "./CrosshairOverlay";
 import type { Color } from "@cornerstonejs/core/types";
 import { LiveSegmentMesh } from "./LiveSegmentMesh";
@@ -543,6 +544,7 @@ function CaseMeshViewer({ caseId, checkState, loading, opacity, crosshairMm, cus
                 ))}
               </group>
             </Bounds>
+          <MeshDetail groupRef={meshGroupRef} ready={loadedCount + failedOrgans.length >= organs.length} />
           <CrosshairCamera viewRef={crosshairView} drawRef={drawCrosshair} />
           <OrbitControls makeDefault />
         </Canvas>

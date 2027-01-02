@@ -32,6 +32,7 @@ vi.mock("../components/viewer/LiveSegmentMesh", () => ({
   LiveSegmentMesh: ({ segmentIndex }: { segmentIndex: number }) => <span data-testid={`live-${segmentIndex}`} />,
 }));
 vi.mock("../components/viewer/CrosshairOverlay", () => ({ CrosshairCamera: () => null, CrosshairOverlay: () => <span data-testid="crosshair" /> }));
+vi.mock("../components/viewer/MeshDetail", () => ({ MeshDetail: () => null }));
 vi.mock("../components/viewer/OrganMesh", async () => {
   const { useEffect } = await import("react");
   return {
