@@ -1,15 +1,14 @@
 import { eventTarget, metaData, triggerEvent, utilities, Enums as CoreEnums, type Types } from "@cornerstonejs/core";
-import { Enums, helpers } from "@cornerstonejs/nifti-volume-loader";
-import * as NiftiReader from "nifti-reader-js";
+import { Enums } from "@cornerstonejs/nifti-volume-loader";
+import { decodeNifti, type Decoded } from "./niftiDecode";
 
 // Cornerstone's own loader unpacks each .nii.gz in JavaScript on the main thread, which froze the page for seconds
-// on a large scan. This one hands the unpacking to the browser (DecompressionStream), which is several times faster
-// and runs off the main thread; everything after that (scaling, slicing) gives the same numbers as before.
-type Scalars = ReturnType<typeof helpers.modalityScaleNifti>["scalarData"];
+// on a large scan. This one hands the download, unpacking and slicing to a worker (niftiDecode), so the page stays
+// responsive and the scan and its mask are prepared side by side.
 
-// One unpacked copy per file, shared by all its slices. Once every slice has been cut, nothing reads it again, so it
-// is released. A slice dropped from the cache later simply fetches the file again.
-const files = new Map<string, Promise<Scalars>>();
+// One set of slices per file. Once every slice has been handed to Cornerstone, its own cache holds them and this one is
+// released. A slice dropped from that cache later simply fetches the file again.
+const files = new Map<string, Promise<Decoded>>();
 const sliceCounts = new Map<string, number>();
 const slicesMade = new Map<string, Set<string>>();
 
@@ -22,72 +21,54 @@ export function rememberSliceCount(imageIds: readonly string[]) {
 	slicesMade.delete(urlOf(imageIds[0]));
 }
 
-async function download(url: string): Promise<ArrayBuffer> {
-	const response = await fetch(url);
-	if (!response.ok || !response.body) throw new Error(`HTTP error! status: ${response.status}`);
-	const total = Number(response.headers.get("Content-Length")) || 0;
-	let loaded = 0;
-	let gzipped: boolean | undefined;
-	const reader = response.body.getReader();
-	const first = await reader.read();
-	const counted = new ReadableStream<Uint8Array>({
-		start(controller) { push(controller, first); },
-		async pull(controller) { push(controller, await reader.read()); },
-		cancel(reason) { return reader.cancel(reason); },
-	});
-	function push(controller: ReadableStreamDefaultController<Uint8Array>, next: ReadableStreamReadResult<Uint8Array>) {
-		if (next.done) return controller.close();
-		gzipped ??= next.value[0] === 0x1f && next.value[1] === 0x8b;
-		loaded += next.value.length;
+function read(url: string): Promise<Decoded> {
+	const report = (loaded: number, total: number) =>
 		triggerEvent(eventTarget, Enums.Events.NIFTI_VOLUME_PROGRESS, { data: { url, loaded, total } });
-		controller.enqueue(next.value);
-	}
-	const body = gzipped ? counted.pipeThrough(new DecompressionStream("gzip") as ReadableWritablePair<Uint8Array, Uint8Array>) : counted;
-	return new Response(body).arrayBuffer();
+	// Without workers, or if the worker cannot start, the same work is done here.
+	if (typeof Worker === "undefined") return decodeNifti(url, report);
+	return new Promise((resolve, reject) => {
+		const worker = new Worker(new URL("./niftiDecode.worker.ts", import.meta.url), { type: "module" });
+		const finish = () => worker.terminate();
+		worker.onmessage = ({ data }) => {
+			if (data.decoded) { finish(); resolve(data.decoded); }
+			else if (data.error) { finish(); reject(new Error(data.error)); }
+			else report(data.loaded, data.total);
+		};
+		worker.onerror = (event) => {
+			event.preventDefault();
+			finish();
+			decodeNifti(url, report).then(resolve, reject);
+		};
+		worker.postMessage(url);
+	});
 }
 
-async function read(url: string): Promise<Scalars> {
-	const buffer = await download(url);
-	if (!NiftiReader.isNIFTI(buffer)) throw new Error("The provided buffer is not a valid NIFTI file.");
-	const header = NiftiReader.readHeader(buffer)!;
-	return helpers.modalityScaleNifti(header, NiftiReader.readImage(header, buffer)).scalarData;
-}
-
-function createSlice(imageId: string, data: Scalars) {
+function createSlice(imageId: string, data: Decoded) {
 	const plane = metaData.get(CoreEnums.MetadataModules.IMAGE_PLANE, imageId);
 	const pixel = metaData.get(CoreEnums.MetadataModules.IMAGE_PIXEL, imageId);
 	const { rows, columns } = plane;
-	const count = rows * columns;
-	const offset = count * Number(imageId.split("?frame=")[1]);
-	const pixels = new (data.constructor as new (length: number) => Scalars)(count);
-	pixels.set(data.subarray(offset, offset + count));
+	const frame = Number(imageId.split("?frame=")[1]);
+	const pixels = data.slices[frame];
 	const voxelManager = utilities.VoxelManager.createImageVoxelManager({
 		width: columns, height: rows, numberOfComponents: 1, scalarData: pixels,
 	});
-	let min = pixels[0];
-	let max = pixels[0];
-	for (let i = 1; i < pixels.length; i++) {
-		const value = pixels[i];
-		if (value < min) min = value;
-		if (value > max) max = value;
-	}
 	return {
 		imageId,
-		dataType: data.constructor.name,
+		dataType: pixels.constructor.name,
 		columnPixelSpacing: plane.columnPixelSpacing,
 		columns: plane.columns,
 		height: plane.rows,
 		invert: pixel.photometricInterpretation === "MONOCHROME1",
 		rowPixelSpacing: plane.rowPixelSpacing,
 		rows: plane.rows,
-		sizeInBytes: rows * columns * data.BYTES_PER_ELEMENT,
+		sizeInBytes: rows * columns * pixels.BYTES_PER_ELEMENT,
 		width: plane.columns,
 		getPixelData: () => voxelManager.getScalarData(),
 		getCanvas: undefined,
 		numberOfComponents: undefined,
 		voxelManager,
-		minPixelValue: min,
-		maxPixelValue: max,
+		minPixelValue: data.min[frame],
+		maxPixelValue: data.max[frame],
 	};
 }
 

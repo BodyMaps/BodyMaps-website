@@ -3803,21 +3803,26 @@ export function getPresentSegmentIndices(): Set<number> | null {
   const vm = volume?.voxelManager;
   if (!volume || !vm) return null;
   if (_presentSegmentIndices && _presentSegmentIndicesVolume === volume) return new Set(_presentSegmentIndices);
-  let data: ArrayLike<number> | undefined;
-  try { data = vm.getCompleteScalarDataArray?.(); } catch { return null; }
-  if (!data) return null;
+  // Read slice by slice where possible: asking for the whole volume at once first copies all of it.
+  let parts = (volume.imageIds ?? []).map((id) => cache.getImage(id)?.voxelManager?.getScalarData() as ArrayLike<number> | undefined);
+  if (!parts.length || parts.some((part) => !part)) {
+    try { parts = [vm.getCompleteScalarDataArray?.() as ArrayLike<number> | undefined]; } catch { return null; }
+    if (!parts[0]) return null;
+  }
   const labels = new Set<number>([0]);
-  if (data instanceof Uint8Array) {
-    // A large mask has hundreds of millions of voxels: a flag per label is many times faster than a Set per voxel.
-    const seen = new Uint8Array(256);
-    for (let i = 0; i < data.length; i++) seen[data[i]] = 1;
-    for (let value = 1; value < 256; value++) if (seen[value]) labels.add(value);
-  } else {
-    for (let i = 0; i < data.length; i++) {
-      const value = Number(data[i]);
-      if (Number.isFinite(value) && value >= 0) labels.add(value);
+  // A large mask has hundreds of millions of voxels: a flag per label is many times faster than a Set per voxel.
+  const seen = new Uint8Array(256);
+  for (const data of parts as ArrayLike<number>[]) {
+    if (data instanceof Uint8Array) {
+      for (let i = 0; i < data.length; i++) seen[data[i]] = 1;
+    } else {
+      for (let i = 0; i < data.length; i++) {
+        const value = Number(data[i]);
+        if (Number.isFinite(value) && value >= 0) labels.add(value);
+      }
     }
   }
+  for (let value = 1; value < 256; value++) if (seen[value]) labels.add(value);
   // A labelmap still streaming in is incomplete, so it is read again next time.
   if (volume.loadStatus?.loaded !== false) {
     _presentSegmentIndices = labels;
