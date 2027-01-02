@@ -23,7 +23,7 @@ function types(datatype: number, fraction: boolean, negative: boolean): [Reader,
 	}
 }
 
-export function cutSlices(image: ArrayBuffer, header: { datatypeCode: number; scl_slope: number; scl_inter: number; dims: number[] }): Decoded {
+export function cutSlices(image: ArrayBuffer, header: { datatypeCode: number; scl_slope: number; scl_inter: number; dims: number[] }, onSlices?: (voxels: number, prepared: number) => void): Decoded {
 	const slope = header.scl_slope || 1;
 	const inter = header.scl_inter || 0;
 	const [Source, Target] = types(header.datatypeCode, inter % 1 !== 0 || slope % 1 !== 0, inter < 0 || slope < 0);
@@ -33,6 +33,7 @@ export function cutSlices(image: ArrayBuffer, header: { datatypeCode: number; sc
 	const total = Math.floor(image.byteLength / Source.BYTES_PER_ELEMENT / count);
 	const decoded: Decoded = { slices: [], min: [], max: [] };
 	for (let z = 0; z < total; z++) {
+		if (z % 32 === 0) onSlices?.(count * total, z / total);
 		const source = new Source(image, z * count * Source.BYTES_PER_ELEMENT, count);
 		const slice = new Target(count);
 		slice.set(source);
@@ -48,6 +49,7 @@ export function cutSlices(image: ArrayBuffer, header: { datatypeCode: number; sc
 		decoded.min.push(min);
 		decoded.max.push(max);
 	}
+	onSlices?.(count * total, 1);
 	return decoded;
 }
 
@@ -75,9 +77,9 @@ async function download(url: string, onProgress: (loaded: number, total: number)
 	return new Response(body).arrayBuffer();
 }
 
-export async function decodeNifti(url: string, onProgress: (loaded: number, total: number) => void): Promise<Decoded> {
+export async function decodeNifti(url: string, onProgress: (loaded: number, total: number) => void, onSlices?: (voxels: number, prepared: number) => void): Promise<Decoded> {
 	const buffer = await download(url, onProgress);
 	if (!NiftiReader.isNIFTI(buffer)) throw new Error("The provided buffer is not a valid NIFTI file.");
 	const header = NiftiReader.readHeader(buffer)!;
-	return cutSlices(NiftiReader.readImage(header, buffer) as ArrayBuffer, header);
+	return cutSlices(NiftiReader.readImage(header, buffer) as ArrayBuffer, header, onSlices);
 }

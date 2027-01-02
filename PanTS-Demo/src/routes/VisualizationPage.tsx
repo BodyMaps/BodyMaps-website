@@ -49,6 +49,7 @@ import MessagePage from "../components/MessagePage";
 import { SegmentationMeshViewer } from "../components/viewer/MeshViewer";
 import { FOCUS_VIEWS, isFocusViewAsked, type ViewName } from "../helpers/viewer/anatomySystems";
 import { probeSessionVolume } from '../helpers/viewer/sessionProbe';
+import { finishLoadProgress, resetLoadProgress, subscribeToLoadProgress, type LoadState } from "../helpers/viewer/loadProgress";
 import { captureMeshCanvas } from "../helpers/viewer/meshCapture";
 import { wholeOrganDisplay, withWholeOrganColors } from "../helpers/viewer/wholeOrganDisplay";
 import OrganCheckbox from "../components/OrganCheckbox";
@@ -902,9 +903,7 @@ function VisualizationPage({ liveRoom, soloChallenge, quizPractice }: Visualizat
 	const demographicsTriedRef = useRef(false);
 	// Measured download progress for the loading screen (from the nifti loader's real
 	// bytes-loaded/total — accurate, not a guess).
-	const [dlPct, setDlPct] = useState<number | null>(null);
-	const [dlDone, setDlDone] = useState(false);
-	const dlTotalsRef = useRef<Record<string, number>>({});
+	const [progress, setProgress] = useState<LoadState | null>(null);
 	// The tools live in a top toolbar (PYCAD-style) that sits above the viewports
 	// in normal flow, always visible (no show/hide toggle - it was found to be
 	// more trouble than it was worth: the reveal control's placement kept
@@ -2946,30 +2945,12 @@ function VisualizationPage({ liveRoom, soloChallenge, quizPractice }: Visualizat
 		if (threeDMode === "volume") applyVolume3DPreset(volumePreset);
 	}, [volumePreset, threeDMode]);
 
-	// Track the CT download to show an accurate ETA while the case loads. We follow the
-	// largest-total stream (the CT volume, not the smaller segmentation) and derive the
-	// remaining time from the average measured throughput since the download started.
+	// How far along the case is, as a share of the whole wait (see loadProgress).
 	useEffect(() => {
 		if (!loading) return;
-		dlTotalsRef.current = {};
-		setDlPct(null);
-		setDlDone(false);
-		const unsub = subscribeToVolumeProgress((loaded, total, volumeId) => {
-			if (!total || total <= 0) return;
-			dlTotalsRef.current[volumeId] = total;
-			// Only track the biggest volume (CT); ignore the smaller seg progress stream.
-			let biggestId = volumeId;
-			let biggestTotal = 0;
-			for (const [id, t] of Object.entries(dlTotalsRef.current)) {
-				if (t > biggestTotal) { biggestTotal = t; biggestId = id; }
-			}
-			if (volumeId !== biggestId) return;
-			if (loaded >= total) { setDlDone(true); setDlPct(100); return; }
-			if (loaded > 0) {
-				setDlPct(Math.min(100, Math.max(0, Math.round((loaded / total) * 100))));
-			}
-		});
-		return unsub;
+		resetLoadProgress();
+		setProgress(null);
+		return subscribeToLoadProgress(setProgress);
 	}, [loading, ctUrl]);
 
 	useEffect(() => {
@@ -3006,6 +2987,7 @@ function VisualizationPage({ liveRoom, soloChallenge, quizPractice }: Visualizat
 			viewerReadyRef.current = true;
 			setViewerReady(true);
 			setLoading(false);
+			finishLoadProgress();
 			return true;
 		};
 		const startLoadDeadline = () => {
@@ -5188,20 +5170,24 @@ const aiAvailableOrgans = useMemo(() => {
 						{isLocal || sessionId
 							? <Link className="vp-loading__back" to="/upload">Back to upload</Link>
 							: <Link className="vp-loading__back" to="/dashboard">Back to dataset</Link>}
-						{(dlDone || dlPct != null) && (
+						{progress && (
 							<div className="vp-progress">
 								<div className="vp-progress__head">
 									<span className="vp-progress__label">
-										{dlDone ? "Finalizing…" : "Loading scan"}
+										{progress.drawing ? "Drawing views…" : "Loading scan"}
 									</span>
-									{!dlDone && dlPct != null && (
-										<span className="vp-progress__pct">{dlPct}%</span>
+									{!progress.drawing && (
+										<span className="vp-progress__pct">{Math.round(progress.fraction * 100)}%</span>
 									)}
 								</div>
 								<div className="vp-progress__track">
+									{/* Drawing holds the page, so the bar is sent on its way for the expected time: the browser keeps moving it. */}
 									<div
-										className={`vp-progress__fill ${dlDone ? "is-finalizing" : ""}`}
-										style={dlDone ? undefined : { transform: `scaleX(${(dlPct ?? 0) / 100})` }}
+										className="vp-progress__fill"
+										style={{
+											transform: `scaleX(${progress.drawing ? 0.99 : progress.fraction})`,
+											transition: `transform ${progress.drawing ? Math.max(0.3, progress.remaining).toFixed(1) : 0.3}s linear`,
+										}}
 									/>
 								</div>
 							</div>
